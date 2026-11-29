@@ -33,6 +33,15 @@ def read_manifest(path: Path) -> tuple[Path, tuple[Reference, ...]]:
         raw = cast(object, json.loads(path.read_text()))
     except (OSError, json.JSONDecodeError) as error:
         raise ValidationError(f"invalid manifest: {path}: {error}") from error
+    return path.parent.resolve(), parse_manifest(raw)
+
+
+def validate_package_name(package: str) -> None:
+    if not _PACKAGE.fullmatch(package):
+        raise ValidationError(f"invalid package name: {package}")
+
+
+def parse_manifest(raw: object) -> tuple[Reference, ...]:
     document = _object_map(raw, "manifest")
     if set(document) != {"references"}:
         raise ValidationError("expected a references object")
@@ -49,19 +58,17 @@ def read_manifest(path: Path) -> tuple[Path, tuple[Reference, ...]]:
         template = _text(entry["ref"], f"{name}.ref")
         raw_path = _text(entry["path"], f"{name}.path")
         relative_path = Path(raw_path)
-        if not _PACKAGE.fullmatch(package):
-            raise ValidationError(f"{name}: invalid package name")
+        validate_package_name(package)
         if "{version}" not in template:
             raise ValidationError(f"{name}: ref must contain {{version}}")
         if relative_path.is_absolute() or ".." in relative_path.parts or raw_path == ".":
             raise ValidationError(f"{name}: reference path must be relative and stay inside the project")
         references.append(Reference(name, package, repository, template, relative_path))
-    if not references:
-        raise ValidationError("references must not be empty")
-    return path.parent.resolve(), tuple(references)
+    return tuple(references)
 
 
-def installed_version(project: Path, package: str) -> str:
+def installed_metadata(project: Path, package: str) -> dict[str, object]:
+    validate_package_name(package)
     for directory in (project, *project.parents):
         metadata = directory / "node_modules" / package / "package.json"
         if not metadata.is_file():
@@ -71,30 +78,42 @@ def installed_version(project: Path, package: str) -> str:
         except (OSError, json.JSONDecodeError) as error:
             raise OssRefError(f"cannot read installed metadata for {package}: {error}") from error
         metadata_values = _object_map(raw, f"installed metadata for {package}")
-        version = metadata_values.get("version") if metadata_values.get("name") == package else None
-        if isinstance(version, str) and _VERSION.fullmatch(version):
-            return version
+        if metadata_values.get("name") == package:
+            return metadata_values
         raise OssRefError(f"cannot read installed version of {package}; install dependencies first")
     raise OssRefError(f"cannot read installed version of {package}; install dependencies first")
 
 
-def resolve_references(manifest: Path) -> tuple[ResolvedReference, ...]:
-    project, references = read_manifest(manifest)
-    resolved: list[ResolvedReference] = []
+def installed_version(project: Path, package: str) -> str:
+    version = installed_metadata(project, package).get("version")
+    if isinstance(version, str) and _VERSION.fullmatch(version):
+        return version
+    raise OssRefError(f"cannot read installed version of {package}; install dependencies first")
+
+
+def reference_destinations(project: Path, references: tuple[Reference, ...]) -> tuple[Path, ...]:
+    destinations: list[Path] = []
     for reference in references:
-        version = installed_version(project, reference.package)
-        ref = reference.ref_template.replace("{version}", version)
         destination = (project / reference.relative_path).absolute()
         try:
             _ = destination.parent.resolve().relative_to(project)
         except ValueError as error:
             raise ValidationError(f"{reference.name}: reference path escapes project") from error
         if any(
-            destination == existing.destination
-            or destination in existing.destination.parents
-            or existing.destination in destination.parents
-            for existing in resolved
+            destination == existing or destination in existing.parents or existing in destination.parents
+            for existing in destinations
         ):
             raise ValidationError(f"{reference.name}: overlapping reference path")
+        destinations.append(destination)
+    return tuple(destinations)
+
+
+def resolve_references(manifest: Path) -> tuple[ResolvedReference, ...]:
+    project, references = read_manifest(manifest)
+    destinations = reference_destinations(project, references)
+    resolved: list[ResolvedReference] = []
+    for reference, destination in zip(references, destinations, strict=True):
+        version = installed_version(project, reference.package)
+        ref = reference.ref_template.replace("{version}", version)
         resolved.append(ResolvedReference(reference, version, ref, destination))
     return tuple(resolved)

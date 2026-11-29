@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from .errors import OssRefError
+from .initialize import init_project
 from .prune import prune
 from .references import check, manifest_path, sync
 from .store import add_reference, settings_from_environment
@@ -16,6 +17,15 @@ class AddArguments(Protocol):
     git_url: str
     version: str
     symlink_path: Path
+
+
+class InitArguments(Protocol):
+    project: Path
+    package: str | None
+    repository: str | None
+    ref: str | None
+    path: str | None
+    no_agents: bool
 
 
 class ManifestArguments(Protocol):
@@ -34,6 +44,14 @@ def parser() -> argparse.ArgumentParser:
         prog="oss-ref", description="Manage version-pinned open-source source references."
     )
     commands = command_parser.add_subparsers(dest="command")
+
+    init = commands.add_parser("init", help="Configure project references and agent guidance without fetching.")
+    _ = init.add_argument("package", nargs="?", help="An npm package to add; omit to list dependency candidates.")
+    _ = init.add_argument("--project", type=Path, default=Path(), help="Project directory (default: current directory).")
+    _ = init.add_argument("--repository", help="Git URL (default: installed package repository metadata).")
+    _ = init.add_argument("--ref", help="Explicit Git tag pattern containing {version}.")
+    _ = init.add_argument("--path", help="Project-relative reference link (default: repos/<package>).")
+    _ = init.add_argument("--no-agents", action="store_true", help="Do not create or update AGENTS.md.")
 
     add = commands.add_parser("add", help="Clone a reference and create a consumer symlink.")
     _ = add.add_argument("git_url")
@@ -62,6 +80,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         command_parser.print_help()
         return 0
     try:
+        if command == "init":
+            init = cast(InitArguments, cast(object, parsed))
+            init_project(
+                init.project,
+                package=init.package,
+                repository=init.repository,
+                ref=init.ref,
+                path=init.path,
+                agents=not init.no_agents,
+            )
+            return 0
         settings = settings_from_environment(validate_consumer_roots=command != "list")
         if command == "add":
             add = cast(AddArguments, cast(object, parsed))

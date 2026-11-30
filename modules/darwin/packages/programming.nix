@@ -27,7 +27,6 @@ in
     nixfmt
     nodejs_22
     pnpm
-    pi-coding-agent
     rainfrog
     ripgrep
     shellcheck

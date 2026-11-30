@@ -9,6 +9,7 @@
     ./ghostty.nix
     ./kitty.nix
     ./opencode
+    ./pi
     inputs.oss-ref.homeManagerModules.default
     ./oxker.nix
     ./ssh.nix

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workstation Pi delegation v1 (custom extension)",
+  "type": "object",
+  "required": ["version"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "workflow": { "enum": ["work", "personal", null] },
+    "agents": {
+      "oneOf": [
+        { "const": "inherit" },
+        {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": {
+            "oneOf": [
+              { "const": "inherit" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "model": { "type": "string", "pattern": "^(session|[^\\s/#]+/[^\\s#]+)$" },
+                  "steps": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

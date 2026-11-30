@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workstation Pi provider policy v1 (runtime guard)",
+  "type": "object",
+  "required": ["version"],
+  "additionalProperties": false,
+  "$defs": {
+    "providers": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]+$" } }
+  },
+  "properties": {
+    "version": { "const": 1 },
+    "providers": { "$ref": "#/$defs/providers" },
+    "requireLocal": { "type": "boolean" },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "providers"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "providers": { "$ref": "#/$defs/providers" }
+        }
+      }
+    }
+  }
+}

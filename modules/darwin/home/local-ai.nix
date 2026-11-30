@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   ...
 }:
@@ -72,4 +73,29 @@ in
   # explicit catalogue additionally documents and exposes our intended set,
   # even before a model has been pulled.
   programs.opencode.settings.providers.ollama.models = ollamaModels;
+  programs.pi-coding-agent.models.providers.ollama = {
+    baseUrl = "http://localhost:11434/v1";
+    api = "openai-completions";
+    apiKey = "ollama";
+    models = lib.mapAttrsToList (
+      id: model:
+      {
+        inherit id;
+        inherit (model) name;
+        input = [ "text" ];
+        reasoning = false;
+        contextWindow = model.limit.context;
+        maxTokens = model.limit.output;
+        cost = {
+          input = 0;
+          output = 0;
+          cacheRead = 0;
+          cacheWrite = 0;
+        };
+      }
+      // lib.optionalAttrs (id == "qwen3:14b") {
+        samplingParams.reasoning_effort = "none";
+      }
+    ) ollamaModels;
+  };
 }

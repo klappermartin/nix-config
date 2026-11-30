@@ -71,6 +71,12 @@
       packages.aarch64-darwin.opencode-delegation =
         pkgs.callPackage ./darwin/home/programs/opencode/plugins/delegation/package.nix
           { };
+      packages.aarch64-darwin.pi-runtime =
+        pkgs.callPackage ./darwin/home/programs/pi/runtime/package.nix
+          { };
+      packages.aarch64-darwin.pi-workflows =
+        pkgs.callPackage ./darwin/home/programs/pi/extensions/workflows/package.nix
+          { };
       darwinConfigurations = {
         mb-pro = mkDarwin ./hosts/mb-pro;
         mb-pro-m5 = mkDarwin ./hosts/mb-pro-m5;

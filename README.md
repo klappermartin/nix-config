@@ -101,6 +101,8 @@ separate platform/OS composition, not an M-series chip-name conditional.
 - `darwin/home/desktop.nix` - Host-overridable desktop settings
 - `darwin/home/sketchybar/` - Status bar Lua configuration
 - `darwin/home/programs/opencode/` - OpenCode packages and global configuration
+- `darwin/home/programs/pi/` - Pi runtime guard, native Home Manager configuration and scoped workflows
+- `darwin/home/programs/ai-tools/` - Shared Codegraph, Firefox MCP and patched LSP wrappers
 
 Each host selects optional system modules in `default.nix` and user modules in
 `home.nix`. Add a feature as an importable module and opt in explicitly; use a
@@ -170,6 +172,7 @@ substitute for the non-activating evaluation/build commands above.
 - Tmux
 - Git setup
 - OpenCode — see [Home Manager setup](darwin/home/programs/opencode/README.md)
+- Pi — see [migration setup and rollout status](darwin/home/programs/pi/README.md); OpenCode remains available during verification
 ### Window Management
 - Yabai for tiling window management
 - Skhd for keyboard shortcuts

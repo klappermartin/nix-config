@@ -1,4 +1,6 @@
 {
+  config,
+  inputs,
   pkgs,
   ...
 }:
@@ -7,7 +9,7 @@
     ./ghostty.nix
     ./kitty.nix
     ./opencode
-    ./oss-references.nix
+    inputs.oss-ref.homeManagerModules.default
     ./oxker.nix
     ./ssh.nix
     ./tmux.nix
@@ -155,6 +157,7 @@
 
     oss-references = {
       enable = true;
+      consumerRoots = [ "${config.home.homeDirectory}/code" ];
     };
 
     pay-respects = {

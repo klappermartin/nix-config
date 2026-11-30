@@ -4,34 +4,9 @@
   pkgs,
   self,
 }:
-let
-  ossRef = pkgs.callPackage ./darwin/home/programs/oss-ref/package.nix { };
-in
 {
-  oss-references =
-    pkgs.runCommand "oss-references-tests"
-      {
-        nativeBuildInputs = with pkgs; [
-          git
-          basedpyright
-          python3Packages.pytest
-          python3Packages.radon
-          python3Packages.vulture
-          refurb
-          ruff
-          ossRef
-        ];
-      }
-      ''
-        cd ${./.}
-        ruff check --no-cache darwin/home/programs/oss-ref/oss_ref tests/oss_ref
-        refurb darwin/home/programs/oss-ref/oss_ref tests/oss_ref -- --cache-dir "$TMPDIR/mypy-cache"
-        basedpyright ${./darwin/home/programs/oss-ref}
-        vulture darwin/home/programs/oss-ref/oss_ref --min-confidence 100
-        radon cc --min B --show-complexity darwin/home/programs/oss-ref/oss_ref
-        OSS_REF_BIN=${ossRef}/bin/oss-ref pytest -p no:cacheprovider ${./tests/oss_ref}
-        touch "$out"
-      '';
+  oss-references = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.python;
+  oss-references-home-manager = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.home-manager;
 
   opencode-config =
     pkgs.runCommand "opencode-config-tests"

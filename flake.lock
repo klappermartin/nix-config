@@ -199,6 +199,31 @@
         "type": "github"
       }
     },
+    "oss-ref": {
+      "inputs": {
+        "home-manager": [
+          "home-manager"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796036694,
+        "narHash": "sha256-aqc2tgjGOGVU9l7rcKekXsH4CN8nciuSHzqCENQAzQ8=",
+        "ref": "main",
+        "rev": "b99778274294d5249643635f7554ba198808b533",
+        "revCount": 18,
+        "type": "git",
+        "url": "https://github.com/klappermartin/oss-ref.git"
+      },
+      "original": {
+        "ref": "main",
+        "rev": "b99778274294d5249643635f7554ba198808b533",
+        "type": "git",
+        "url": "https://github.com/klappermartin/oss-ref.git"
+      }
+    },
     "root": {
       "inputs": {
         "darwin": "darwin",
@@ -209,7 +234,8 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-goose": "nixpkgs-goose",
         "nixpkgs-stable-2511": "nixpkgs-stable-2511",
-        "nur": "nur"
+        "nur": "nur",
+        "oss-ref": "oss-ref"
       }
     }
   },

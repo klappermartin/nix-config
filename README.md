@@ -191,7 +191,25 @@ Window-management configuration draws from [FelixKratz's dotfiles](https://githu
 
 ### oss-ref — OSS Reference Manager
 
-`oss-ref` clones versioned OSS repositories into a shared references root and symlinks them into consumer projects. A weekly launchd agent reports orphaned references without deleting them. See [`skills/oss-reference/SKILL.md`](skills/oss-reference/SKILL.md) for full documentation.
+`oss-ref` clones versioned OSS repositories into a shared references root and
+symlinks them into consumer projects. The package, Home Manager module, checks,
+and agent skill come from the pinned standalone
+[`oss-ref`](https://github.com/klappermartin/oss-ref) input. This input is currently
+private and unreleased; fetching it requires repository access through the user's
+HTTPS Git credential helper.
+
+Build as your user, then activate the prebuilt system so root does not need
+GitHub credentials (select `mb-pro` on the other Mac):
+
+```sh
+nix build .#darwinConfigurations.mb-pro-m5.system --out-link result-oss-ref
+sudo nix-env --profile /nix/var/nix/profiles/system --set "$(readlink result-oss-ref)"
+sudo ./result-oss-ref/sw/bin/darwin-rebuild activate
+```
+
+Full command documentation is in the installed
+`~/.config/opencode/skills/oss-reference/SKILL.md`. A weekly launchd agent reports
+orphaned references without deleting them.
 
 Projects can declare npm package-to-repository mappings in `.oss-references.json`.
 After dependency installation, `oss-ref sync` updates reference symlinks to the
@@ -199,18 +217,24 @@ installed versions. `oss-ref check` detects drift without fetching or changing
 files. Both accept an optional manifest path and support hoisted/scoped packages.
 Missing release tags fail explicitly; no latest-branch fallback is used.
 
-The offline integration suite covers upgrades, shared checkouts, invalid
-manifests, missing tags and checkout drift:
+The standalone offline suite covers upgrades, shared checkouts, invalid
+manifests, missing tags, checkout drift, and Home Manager composition:
 
 ```sh
 nix build .#checks.aarch64-darwin.oss-references
+nix build .#checks.aarch64-darwin.oss-references-home-manager
 ```
 
 The command is a typed Python application using only the Python standard
 library at runtime; Nix supplies its interpreter and Git. Pyright and pytest
 are development/check dependencies, not user-managed installations.
 
-Key environment variables: `OSS_REFERENCES_ROOT` (default: `~/code/others/oss-references`) and `OSS_REFERENCES_CONSUMER_ROOTS` (default: `~/code`).
+Home Manager writes `~/.config/oss-ref/config.toml`, selects the XDG store
+`~/.local/share/oss-ref`, and explicitly scopes consumers to each Mac's `~/code`.
+Checkouts use repository/ref hashes under `v2/checkouts` with ownership metadata.
+`OSS_REFERENCES_ROOT` and `OSS_REFERENCES_CONSUMER_ROOTS` still override TOML;
+Home Manager exports the same settings. Existing shells retain their previous
+environment until refreshed.
 
 All consumers must be discoverable under those roots. Pruning walks the store
 entries and checks each one for incoming consumer links, confirming apparent

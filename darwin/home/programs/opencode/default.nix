@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -114,7 +115,7 @@ in
       eval-integrity = ./vendor/skills/eval-integrity;
       git-master = ./vendor/skills/git-master;
       lsp-setup = ./vendor/skills/lsp-setup;
-      oss-reference = ../../../../skills/oss-reference;
+      oss-reference = "${inputs.oss-ref}/skills/oss-reference";
       playwright = ./skills/playwright;
       ui-screenshot-review = ./skills/ui-screenshot-review;
       remove-ai-slops = ./vendor/skills/remove-ai-slops;

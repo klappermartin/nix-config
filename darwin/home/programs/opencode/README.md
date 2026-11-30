@@ -243,8 +243,7 @@ checks, including their observed results and limitations.
 The existing Nix-managed skills are `ast-grep`, `git-master`, `lsp-setup`,
 `visual-qa`, `playwright`, and `oss-reference`. The first four and the standalone
 LSP CLI are snapshots under [`vendor/`](vendor/README.md); `playwright` is local,
-and `oss-reference` comes from the repository-level [`skills/`](../../../../skills/)
-directory.
+and `oss-reference` comes from the pinned standalone `oss-ref` flake input.
 
 Personal skills in `~/.agents/skills/` and `~/.claude/skills/` are managed outside
 this repository. Project skills belong in `.agents/skills/` or `.opencode/skills/`.

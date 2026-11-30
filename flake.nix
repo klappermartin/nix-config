@@ -19,6 +19,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    oss-ref = {
+      # Private, unreleased pin; HTTPS uses the user's Git credential helper.
+      url = "git+https://github.com/klappermartin/oss-ref.git?ref=main&rev=b99778274294d5249643635f7554ba198808b533";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
+
     nur = {
       url = "github:nix-community/NUR";
       inputs.nixpkgs.follows = "nixpkgs";

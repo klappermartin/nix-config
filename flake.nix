@@ -58,6 +58,12 @@
     {
       formatter.aarch64-darwin = pkgs.nixfmt-tree;
       packages.aarch64-darwin.darwin-rebuild = darwin.packages.aarch64-darwin.darwin-rebuild;
+      packages.aarch64-darwin.opencode-delegation-runtime =
+        pkgs.callPackage ./darwin/home/programs/opencode/plugins/delegation/runtime-package.nix
+          { };
+      packages.aarch64-darwin.opencode-delegation =
+        pkgs.callPackage ./darwin/home/programs/opencode/plugins/delegation/package.nix
+          { };
       darwinConfigurations = {
         mb-pro = mkDarwin ./hosts/mb-pro;
         mb-pro-m5 = mkDarwin ./hosts/mb-pro-m5;

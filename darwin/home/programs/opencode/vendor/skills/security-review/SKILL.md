@@ -5,6 +5,10 @@ description: Coordinate a bounded independent defensive static review of supplie
 
 # Security review coordinator
 
+Check that `security-reviewer` is in the effective available-agent set before
+dispatch. If unavailable, report the missing independent review as **NOT VERIFIED**.
+Do not substitute another role or override selection to obtain a pass.
+
 1. Identify the supplied target and security expectation. Prepare a small
    packet containing only the relevant diff or excerpts, file/symbol/line
    references, and supplied caller, configuration or test context. Redact

@@ -8,6 +8,7 @@ server, an empty environment, and a temporary HOME/XDG tree.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -166,6 +167,10 @@ def main():
                             str(sentinel), str(audit)],
             }}},
         }
+        plugin = Path(os.environ.get("OPENCODE_DELEGATION_PLUGIN",
+                                    str(root / "darwin/home/programs/opencode/plugins/delegation"))).resolve()
+        assert (plugin / "dist/index.js").is_file(), "Build the delegation plugin first"
+        config["plugins"] = [str(plugin)]
         (cfg / "opencode.json").write_text(json.dumps(config))
         command("git", "init", "-q")
         server.calls = [

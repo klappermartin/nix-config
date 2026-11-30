@@ -113,8 +113,11 @@ class Fixture:
             }
             for name in ("fixture-work", "fixture-local", "fixture-other")
         }
+        plugin = Path(os.environ.get("OPENCODE_DELEGATION_PLUGIN", str(SOURCE / "plugins/delegation"))).resolve()
+        assert (plugin / "dist/index.js").is_file(), "Build the delegation plugin first"
         write_json(self.config / "opencode.jsonc", {
             "agents": reviewers, "providers": providers,
+            "plugins": [str(plugin)],
             "permissions": [{"action": "shell", "resource": "fixture-*", "effect": "allow"}],
         })
         shutil.copytree(SOURCE / "presets", self.config / "presets")

@@ -47,6 +47,12 @@ in
         touch "$out"
       '';
 
+  # Builds/typechecks and runs pure resolver tests offline. Live native-service
+  # fixtures remain separate from the sandbox.
+  opencode-delegation =
+    pkgs.callPackage ./darwin/home/programs/opencode/plugins/delegation/package.nix
+      { };
+
   # Force every host's system evaluation without realizing its whole closure.
   host-evaluation = pkgs.writeText "darwin-host-evaluation.json" (
     builtins.toJSON (

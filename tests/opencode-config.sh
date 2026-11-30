@@ -40,4 +40,12 @@ for preset in work personal; do
       *) echo "Unpackaged preset instruction: $instruction" >&2; exit 1 ;;
     esac
   done < <(jq -r '.instructions[]' "$file")
+  jq -e --arg expected "~/.config/opencode/presets/$preset.md" \
+    '.instructions == [$expected]' "$file" >/dev/null
 done
+
+test -s "$oc/plugins/delegation/package-lock.json"
+jq -e '.version == "1.0.0" and .exports == "./dist/index.js"' \
+  "$oc/plugins/delegation/package.json" >/dev/null
+jq -e '.additionalProperties == false and .properties.agents.oneOf[0].const == "inherit"' \
+  "$oc/plugins/delegation/options.schema.json" >/dev/null

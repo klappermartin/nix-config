@@ -1,0 +1,75 @@
+diff --git a/packages/core/src/plugin/host.ts b/packages/core/src/plugin/host.ts
+--- a/packages/core/src/plugin/host.ts
++++ b/packages/core/src/plugin/host.ts
+@@ -13,1 +13,2 @@
+ import { Command } from "../command.js"
++import { Config } from "../config.js"
+@@ -60,1 +61,2 @@
+   const commands = yield* Command.Service
++  const config = yield* Config.Service
+@@ -132,1 +134,2 @@
+     rpc: Object.assign(rpc.client, { register: rpc.register }),
++    config: { get: config.entries },
+@@ -640,1 +643,2 @@
+   Command.node,
++  Config.node,
+diff --git a/packages/plugin/src/effect/plugin.ts b/packages/plugin/src/effect/plugin.ts
+--- a/packages/plugin/src/effect/plugin.ts
++++ b/packages/plugin/src/effect/plugin.ts
+@@ -2,1 +2,2 @@
+ import type { Location } from "@opencode/schema/location"
++import type { Config } from "@opencode/schema/config"
+@@ -30,1 +31,2 @@
+   readonly options: PluginOptions
++  readonly config: { readonly get: () => Effect.Effect<readonly Config.Entry[]> }
+diff --git a/packages/plugin/src/promise/plugin.ts b/packages/plugin/src/promise/plugin.ts
+--- a/packages/plugin/src/promise/plugin.ts
++++ b/packages/plugin/src/promise/plugin.ts
+@@ -1,1 +1,2 @@
+ import type { OpenCodeClient } from "@opencode/client"
++import type { ConfigGetOutput } from "@opencode/client"
+@@ -30,1 +31,2 @@
+   readonly options: PluginOptions
++  readonly config: { readonly get: () => Promise<ConfigGetOutput> }
+diff --git a/packages/plugin/src/promise/adapter.ts b/packages/plugin/src/promise/adapter.ts
+--- a/packages/plugin/src/promise/adapter.ts
++++ b/packages/plugin/src/promise/adapter.ts
+@@ -228,1 +228,2 @@
+         const CommandEndpoints = ClientApi.groups["server.command"].endpoints
++        const ConfigEndpoints = ClientApi.groups["server.config"].endpoints
+@@ -298,1 +299,4 @@
+           options: host.options,
++          config: {
++            get: adaptApiMethod(ConfigEndpoints["config.get"], host.config.get),
++          },
+diff --git a/packages/core/src/config/plugin/source.ts b/packages/core/src/config/plugin/source.ts
+--- a/packages/core/src/config/plugin/source.ts
++++ b/packages/core/src/config/plugin/source.ts
+@@ -22,1 +22,2 @@
+       readonly mtime?: number
++      readonly watchTarget?: string
+@@ -56,7 +57,8 @@
+         if (operation.type !== "add" || !path.isAbsolute(operation.target)) continue
+-        if (watched.has(operation.target)) continue
++        const target = operation.watchTarget ?? operation.target
++        if (watched.has(target)) continue
+         // The config change feed already covers {plugin,plugins} directories.
+-        if (ConfigEntryObserver.isDirectorySource(entries, operation.target, PluginSourceDirectory.names)) continue
+-        watched.add(operation.target)
++        if (ConfigEntryObserver.isDirectorySource(entries, target, PluginSourceDirectory.names)) continue
++        watched.add(target)
+         const updates = yield* watcher.subscribe({
+-          path: operation.target,
++          path: target,
+@@ -63,1 +65,1 @@
+-          type: (yield* fs.isDir(operation.target)) ? "directory" : "file",
++          type: (yield* fs.isDir(target)) ? "directory" : "file",
+@@ -191,1 +193,7 @@
+-      return [{ ...operation, mtime: Math.max(...times) }]
++      return [{
++        ...operation,
++        // Keep watching the configured spelling while deduplicating its runtime.
++        watchTarget: operation.target,
++        target: yield* fs.resolve(operation.target),
++        mtime: Math.max(...times),
++      }]

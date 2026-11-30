@@ -3,11 +3,11 @@
   "commands": {
     "review-ui": {
       "description": "Run the work UI review on the supplied scope",
-      "template": "Use the ui-screenshot-review skill now. Delegate the evidence review to ui-reviewer and report NOT VERIFIED for missing evidence. Scope: $ARGUMENTS"
+      "template": "Use the ui-screenshot-review skill now. Delegate the evidence review to ui-reviewer if available; report NOT VERIFIED for a missing reviewer or evidence. Scope: $ARGUMENTS"
     }
   },
   "policies": [
     { "action": "skill.use", "resource": "visual-qa", "effect": "deny" }
   ],
-  "instructions": ["~/.config/opencode/presets/delegation.md", "~/.config/opencode/presets/work.md"]
+  "instructions": ["~/.config/opencode/presets/work.md"]
 }

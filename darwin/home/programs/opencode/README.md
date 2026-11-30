@@ -3,6 +3,139 @@
 Home Manager installs OpenCode V2, MCP executables, the TypeScript language
 server, and a small baseline of skills.
 
+## Directory-scoped delegation
+
+Home Manager explicitly registers the bundled adapter at
+`~/.config/opencode/delegation` (under your configured XDG config home). It also
+installs `schemas/delegation-v1.json`. There is no npm install at startup.
+Shared agents stay model-neutral and reviewers retain their read-only rules.
+The adapter injects the common delegation contract once per primary model
+request; work/personal presets select only the UI-review workflow.
+
+Configure **plugin options** in ordinary `opencode.json(c)` files. Native
+`agents` defines roles; the adapter's `options.agents` selects existing roles
+and model/step preferences. Replace the package path below with the actual
+absolute installation path (native plugin paths do not expand `~`).
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [{
+    "package": "/Users/me/.config/opencode/delegation",
+    "options": {
+      "agents": {
+        "explore": "inherit",
+        "librarian": { "model": "fixture/research" },
+        "general": { "model": "session" },
+        "code-reviewer": { "model": "fixture/reviewer#careful", "steps": 12 }
+      }
+    }
+  }]
+}
+```
+
+A child directory can replace this selection:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [{
+    "package": "/Users/me/.config/opencode/delegation",
+    "options": {
+      "agents": {
+        "librarian": "inherit",
+        "general": {}
+      }
+    }
+  }]
+}
+```
+
+Only librarian and general are now available. Librarian retains the parent's
+research model; general uses the **calling session's** model. A deeper directory
+without a declaration inherits that selection.
+
+| Option | Result |
+| --- | --- |
+| No declaration, omitted `agents`, or `"agents": "inherit"` | Inherit the preceding selection |
+| `"agents": { ... }` | Replace the whole set with exactly these keys |
+| `"role": "inherit"` | Preserve that previously selected role's preferences |
+| `"role": {}` or `{ "model": "session" }` | Fresh preferences: clear model and step overrides |
+| Fresh object with `steps` only | Use the session model and this positive step limit |
+| `"agents": {}` | Deny all subagent dispatch, including explicitly requested delegation |
+
+Initially every visible, eligible native subagent is selected, including custom
+roles, with its native model/steps intact. Hidden and primary-only agents are
+ineligible. To reintroduce an excluded role, select it with a fresh object such
+as `"code-reviewer": {}`; `"inherit"` is an error when no selected entry exists.
+Unknown roles and option fields are errors. Errors include their source and
+block delegation at that location until corrected; direct work remains possible.
+
+Only `model` (`"session"` or `provider/model#variant`) and `steps` are preferences.
+Role descriptions, instructions, modes, and permissions still come from native
+agent configuration. A fresh object does not merge previous preferences.
+An explicit subagent-tool model argument wins over the role preference; this is
+not a model lock. Denied providers remain denied. An unavailable model fails
+through native dispatch without automatic fallback.
+
+The adapter reads **native ordered configuration entries**: ordinary global,
+direct-ancestor, then `.opencode`-ancestor ordering, followed by higher-priority
+native sources. Every `.opencode` document outranks every direct document.
+Provider policies have their separate, higher-authority enforcement rules.
+Use one config form consistently unless you intend the cross-form precedence.
+Symlink and file-URL package spellings resolve to the same installed directory.
+
+### Inspect, edit, and roll back
+
+Ask the primary to call `delegation.status` (native tool name
+`delegation_status`). It reports selected roles, native/session/explicit model
+strategies, steps, source paths, and errors without provider credentials.
+The native `/api/agent` catalog still contains primary and maintenance roles;
+the outgoing subagent tool lists the effective selection and dispatch enforces it.
+
+Edits and deletion refresh future requests/launches. Existing children keep their
+stored model; continuing an excluded child is denied even when a different,
+allowed role is supplied. Moves and external worktrees use the destination
+configuration. Old conversation text and already-loaded skills are retained;
+use a fresh session when switching workflows.
+
+Removing a local declaration restores inheritance. Removing the adapter's
+registration restores native behavior. A required but excluded UI/security
+reviewer means **NOT VERIFIED**, never a substituted or inferred independent pass.
+
+### Editor schema
+
+`delegation/options.schema.json` is the versioned options schema used directly
+by runtime validation. `delegation/config.schema.json` extends the published
+OpenCode schema and validates plugin options for the installed `/delegation`
+package path. Associate that companion schema with `opencode.json(c)` in your
+editor. If the editor gives the root `$schema` precedence, set it to the local
+companion file URL; the companion still references `https://opencode.ai/config.json`.
+Adapt its package matcher when using a differently named package alias.
+The options schema's `$id` identifies its version. The companion omits `$id`
+so its relative options reference resolves to the installed sibling file.
+
+An optional `$schema` inside the options object is accepted as an annotation,
+but nested annotations alone do not associate a schema in every editor.
+Native `{file:...}` substitution produces string content, so it is not used to
+transport an options object.
+
+### Native runtime compatibility
+
+The packaged executable is `2.3.0-delegation.1`: nixpkgs OpenCode 2.3.0 with a
+small native backport in `plugins/delegation/native-config-reader.patch`.
+It exposes the runtime's own `ctx.config.get()` in both Effect and Promise
+plugins and canonicalizes local plugin identities while retaining their
+configured watch paths. It supports standalone execution without discovering
+or starting another service. The Nix override rejects an unreviewed base-version
+upgrade. Remove the backport once an upstream release supplies these capabilities.
+On an unpatched runtime, the adapter reports the missing capability and denies
+delegation rather than silently broadening access.
+
+Builds do not activate a host. After intentionally activating the new executable,
+restart the background service outside an active session as described below.
+Ordinary delegation-config edits do not require a restart.
+
 ## MCP scope
 
 | Scope | Servers |
@@ -69,7 +202,8 @@ bounded packet and have only read, glob and grep permissions. `code-reviewer`
 and `security-reviewer` serve non-UI reviews. Missing evidence is **NOT VERIFIED**.
 Round budgets are workflow instructions, not monetary caps; native `steps`
 limits model turns per invocation. Subagents inherit the session model unless a
-consumer sets `agents.<role>.model` in native config.
+consumer sets `agents.<role>.model` in native config or selects a delegation
+preference. Workflow reviewers must be in the effective available set.
 
 Keep provider definitions, credentials and eligibility rules private. For
 example, a private **direct** `opencode.jsonc` at the work tree's parent can

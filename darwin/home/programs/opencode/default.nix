@@ -7,6 +7,8 @@
 let
   # Share Anthropic authentication across Macs; work-directory policy disables it.
   anthropicAuthPluginV2 = "@ex-machina/opencode-anthropic-auth@2.0.0-next.5";
+  delegation = pkgs.callPackage ./plugins/delegation/package.nix { };
+  opencodeRuntime = pkgs.callPackage ./plugins/delegation/runtime-package.nix { };
   # Projects opt in by command name; keep the Darwin app path and version-specific
   # flags here so every project uses the same configured browser.
   firefoxMcp = pkgs.writeShellApplication {
@@ -28,9 +30,8 @@ let
     text = ''exec ${lib.getExe pkgs.codegraph} "$@"'';
   };
 
-  # Use the nixpkgs package so OpenCode follows the flake's nixpkgs revision.
-  # The wrapper only makes project-opt-in MCP executables available to its
-  # background service.
+  # The version-pinned native backport exposes location config sources to
+  # plugins. The wrapper also supplies project-opt-in MCP executables.
   opencode = pkgs.writeShellApplication {
     name = "opencode";
     runtimeInputs = [
@@ -41,7 +42,7 @@ let
     runtimeEnv = {
       OPENCODE_DISABLE_AUTOUPDATE = "1";
     };
-    text = ''exec ${lib.getExe pkgs.opencode} "$@"'';
+    text = ''exec ${lib.getExe opencodeRuntime} "$@"'';
   };
 
   opencodeConfigDirectory = "${config.xdg.configHome}/opencode";
@@ -65,7 +66,10 @@ in
     package = opencode;
     settings = {
       agents = import ./agents/reviewers.nix;
-      plugins = [ anthropicAuthPluginV2 ];
+      plugins = [
+        anthropicAuthPluginV2
+        "${opencodeConfigDirectory}/delegation"
+      ];
       mcp.servers = {
         codegraph = {
           type = "local";
@@ -121,6 +125,9 @@ in
 
   xdg.configFile."opencode/commands/handoff.md".source = ./commands/handoff.md;
   xdg.configFile."opencode/presets".source = ./presets;
+  # Explicit registration avoids auto-discovery adding a second policy layer.
+  xdg.configFile."opencode/delegation".source = delegation;
+  xdg.configFile."opencode/schemas/delegation-v1.json".source = "${delegation}/options.schema.json";
 
   home.packages = [
     codegraph

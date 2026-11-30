@@ -7,6 +7,9 @@ description: Lightweight screenshot and interaction review for UI changes when t
 
 The coordinator gathers the evidence; `ui-reviewer` gives an independent
 read-only assessment. Use this workflow on its own.
+Check the effective available-agent set before dispatch. If `ui-reviewer` is
+unavailable, continue evidence gathering and report independent review as
+**NOT VERIFIED**. Do not substitute another role or override the selection.
 
 1. List the affected pages and states, the expected visible change on each,
    and the interactions needed to reach them. Start with one viewport; add a

@@ -43,6 +43,9 @@ at most two targeted re-review rounds. The work preset's lighter screenshot
 workflow lives in `../skills/ui-screenshot-review/`. The security review
 replaces upstream Team Mode with one independent `security-reviewer` doing
 defensive static analysis of supplied source evidence.
+Both adapted review skills check the location's effective delegation set.
+Unavailable required reviewers produce NOT VERIFIED without substitution;
+the existing review-round budgets are retained.
 
 For updates, review the standalone upstream or a new utility snapshot, retain
 licenses, and update this provenance record. Do not reintroduce a plugin installer

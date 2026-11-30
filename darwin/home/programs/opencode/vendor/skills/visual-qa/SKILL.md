@@ -36,6 +36,11 @@ node "$SKILL_DIR/scripts/visual-qa.mjs" tui-check terminal.txt --cols 80
 
 ## Independent reviews
 
+Check the effective available-agent set before each dispatch. Run only available
+required reviewers. An unavailable `visual-reviewer` or `functional-reviewer`
+means **NOT VERIFIED** for that dimension; do not substitute a different role
+or override selection. The same task-wide round budget still applies.
+
 Initially delegate once each to **`visual-reviewer`** and
 **`functional-reviewer`**, in parallel. Give each a fresh, bounded packet:
 goal, changed files/diff, scenario list, labeled evidence paths and known gaps.

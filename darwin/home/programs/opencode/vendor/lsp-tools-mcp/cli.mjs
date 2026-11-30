@@ -11,7 +11,7 @@ function reportBestEffortCleanupError(operation, error, logger = writeCleanupErr
 }
 
 // ../lsp-core/src/lsp/client.ts
-import { resolve as resolve5 } from "node:path";
+import { resolve as resolve6 } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 
 // ../lsp-core/src/lsp/connection.ts
@@ -30,6 +30,17 @@ var STOP_HARD_KILL_TIMEOUT_MS = 5000;
 var STOP_SIGKILL_GRACE_MS = 1000;
 
 // ../lsp-core/src/lsp/errors.ts
+class LspConfigurationError extends Error {
+  kind;
+  paths;
+  name = "LspConfigurationError";
+  constructor(kind, paths) {
+    super(`LSP configuration ${kind === "configuration_changed" ? "changed" : "cannot be verified"} (${paths.join(", ")}). Analysis unavailable; no result was served. Retry explicitly to acquire a fresh client.`);
+    this.kind = kind;
+    this.paths = paths;
+  }
+}
+
 class LspConnectionClosedError extends Error {
   serverId;
   root;
@@ -410,6 +421,7 @@ function jsonRpcErrorToError(value) {
   const error = new Error(message);
   if (typeof value["code"] === "number") {
     error.name = `JsonRpcError(${value["code"]})`;
+    Object.assign(error, { code: value["code"] });
   }
   return error;
 }
@@ -865,6 +877,17 @@ function supportsDiagnosticPull(capabilities) {
 }
 
 class LspClientConnection extends LspClientTransport {
+  supportsTypeScriptRequests = false;
+  async invalidateRecreatedDocument() {
+    if (!this.supportsTypeScriptRequests)
+      return;
+    const result = await this.sendRequest("workspace/executeCommand", {
+      command: "typescript.tsserverRequest",
+      arguments: ["reloadProjects", {}, { expectsResult: true, lowPriority: false }]
+    });
+    if (result?.success !== true)
+      throw new Error("TypeScript project reload was not acknowledged");
+  }
   async initialize() {
     const rootUri = pathToFileURL(this.root).href;
     const result = await this.sendRequest("initialize", {
@@ -920,6 +943,7 @@ class LspClientConnection extends LspClientTransport {
       initializationOptions: this.server.initialization
     }, { timeoutMs: this.initializeTimeoutMs });
     this.setDiagnosticPullSupported(supportsDiagnosticPull(result?.capabilities));
+    this.supportsTypeScriptRequests = result?.capabilities?.executeCommandProvider?.commands?.includes("typescript.tsserverRequest") ?? false;
     await this.sendNotification("initialized");
     await this.sendNotification("workspace/didChangeConfiguration", {
       settings: { json: { validate: { enable: true } } }
@@ -1135,28 +1159,109 @@ function movedPath(candidate, oldPath, newPath) {
 }
 
 class WorkspaceDocumentState {
-  sendNotification;
   clearDiagnostics;
+  options;
   openDocuments = new Map;
   openByUri = new Map;
   openPromises = new Map;
+  removedPaths = new Set;
+  synchronizationTail = Promise.resolve();
+  synchronizationFailure;
+  sendNotification;
   now;
   versionlessPublishQuiescenceMs;
   constructor(sendNotification, clearDiagnostics, options = {}) {
-    this.sendNotification = sendNotification;
     this.clearDiagnostics = clearDiagnostics;
+    this.options = options;
+    this.sendNotification = async (method, params) => {
+      try {
+        await sendNotification(method, params);
+      } catch (error) {
+        this.synchronizationFailure = { error };
+        throw error;
+      }
+    };
     this.now = options.now ?? (() => Date.now());
     this.versionlessPublishQuiescenceMs = options.versionlessPublishQuiescenceMs ?? DEFAULT_VERSIONLESS_PUBLISH_QUIESCENCE_MS;
   }
-  async openFile(filePath) {
+  openFile(filePath) {
+    return this.enqueueSynchronization(() => this.openFileNow(filePath));
+  }
+  refreshOpenFiles(filePath, signal) {
+    return this.enqueueSynchronization(async () => {
+      signal?.throwIfAborted();
+      for (const path of [...this.removedPaths]) {
+        signal?.throwIfAborted();
+        const text = this.readOpenDocumentText(path);
+        if (text !== undefined) {
+          await this.reopenDocument(path, text);
+        }
+      }
+      for (const state of [...this.openDocuments.values()]) {
+        signal?.throwIfAborted();
+        const text = this.readOpenDocumentText(state.path);
+        if (text === undefined) {
+          await this.closeDocument(state);
+          await this.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: state.uri, type: 3 }]
+          });
+          this.removedPaths.add(state.path);
+          continue;
+        }
+        if (state.text !== text)
+          await this.changeDocument(state, text);
+      }
+      signal?.throwIfAborted();
+      if (filePath !== undefined)
+        await this.openFileNow(filePath);
+    });
+  }
+  readOpenDocumentText(path) {
+    if (canonicalPath(path) !== path)
+      throw new Error(`Open document path changed identity: ${path}`);
+    try {
+      return readFileSync(path, "utf-8");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))
+        return;
+      throw error;
+    }
+  }
+  async reopenDocument(path, text) {
+    await this.sendNotification("workspace/didChangeWatchedFiles", {
+      changes: [{ uri: pathToFileURL2(path).href, type: 1 }]
+    });
+    await this.openDocumentSingleFlight(path, text);
+    try {
+      await this.options.onDocumentRecreated?.();
+    } catch (error) {
+      this.synchronizationFailure = { error };
+      throw error;
+    }
+    this.removedPaths.delete(path);
+  }
+  enqueueSynchronization(operation) {
+    const pending = this.synchronizationTail.then(() => {
+      if (this.synchronizationFailure)
+        throw this.synchronizationFailure.error;
+      return operation();
+    });
+    this.synchronizationTail = pending.catch(() => {
+      return;
+    });
+    return pending;
+  }
+  async openFileNow(filePath) {
     const path = canonicalPath(filePath);
     const existingOpen = this.openPromises.get(path);
     if (existingOpen) {
       await existingOpen;
-      return this.openFile(path);
+      return this.openFileNow(path);
     }
     const text = readFileSync(path, "utf-8");
     const existing = this.openDocuments.get(path);
+    if (this.removedPaths.has(path))
+      return this.reopenDocument(path, text);
     if (!existing)
       return this.openDocumentSingleFlight(path, text);
     if (existing.text === text)
@@ -1289,7 +1394,10 @@ class WorkspaceDocumentState {
     }
     return null;
   }
-  async synchronize(delta) {
+  synchronize(delta) {
+    return this.enqueueSynchronization(() => this.synchronizeNow(delta));
+  }
+  async synchronizeNow(delta) {
     const watched = [];
     for (const mutation of delta.operations)
       await this.synchronizeMutation(mutation, watched);
@@ -2462,6 +2570,255 @@ class WorkspaceMutationController {
   }
 }
 
+// ../lsp-core/src/lsp/workspace-configuration-state.ts
+import { createHash as createHash2 } from "node:crypto";
+import { lstatSync as lstatSync4, readFileSync as readFileSync3, realpathSync as realpathSync4 } from "node:fs";
+import { join as join3 } from "node:path";
+
+// ../lsp-core/src/request-context.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync as existsSync5, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
+import { homedir } from "node:os";
+import { basename as basename2, delimiter as delimiter2, dirname as dirname4, isAbsolute as isAbsolute2, join as join2, relative as relative4, resolve as resolve5 } from "node:path";
+
+class LspRequestContextParseError extends Error {
+  code;
+  name = "LspRequestContextParseError";
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+class LspRequestContextUnavailableError extends Error {
+  name = "LspRequestContextUnavailableError";
+  constructor() {
+    super("LSP request context is required. Standalone MCP startup must install one with runWithRequestContext(createStandaloneMcpRequestContext()).");
+  }
+}
+var storage = new AsyncLocalStorage;
+var CONTEXT_FIELDS = new Set(["cwd", "projectConfigPaths", "userConfigPath", "installDecisionsPath", "capabilities"]);
+var CAPABILITY_FIELDS = new Set(["installDecisionTool"]);
+function runWithRequestContext(context, fn) {
+  return storage.run(context, fn);
+}
+function lspRequestContext() {
+  const context = storage.getStore();
+  if (!context)
+    throw new LspRequestContextUnavailableError;
+  return context;
+}
+function contextCwd() {
+  return lspRequestContext().cwd;
+}
+function contextEnv(key) {
+  const context = lspRequestContext();
+  if (key === "LSP_TOOLS_MCP_PROJECT_CONFIG")
+    return context.projectConfigPaths.join(delimiter2);
+  if (key === "LSP_TOOLS_MCP_USER_CONFIG")
+    return context.userConfigPath;
+  if (key === "LSP_TOOLS_MCP_INSTALL_DECISIONS")
+    return context.installDecisionsPath;
+  return;
+}
+function createStandaloneMcpRequestContext(input = {}) {
+  const env = input.env ?? process.env;
+  const cwd = canonicalCwd(input.cwd ?? process.cwd());
+  const home = input.homeDir ?? homedir();
+  const projectConfigPaths = translateProjectConfigEnv(env["LSP_TOOLS_MCP_PROJECT_CONFIG"], cwd);
+  const userConfigPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_USER_CONFIG"], home, ".codex/lsp-client.json");
+  const installDecisionsPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_INSTALL_DECISIONS"], home, ".codex/lsp-install-decisions.json");
+  return parseLspRequestContext({
+    cwd,
+    projectConfigPaths,
+    userConfigPath,
+    installDecisionsPath,
+    capabilities: { installDecisionTool: true }
+  });
+}
+function parseLspRequestContext(value) {
+  if (!isRecord4(value)) {
+    throw new LspRequestContextParseError("invalid_context", "LSP request context must be an object.");
+  }
+  rejectUnknownFields(value, CONTEXT_FIELDS, "context");
+  const cwd = stringField(value, "cwd");
+  const projectConfigPaths = stringArrayField(value, "projectConfigPaths");
+  const userConfigPath = stringField(value, "userConfigPath");
+  const installDecisionsPath = stringField(value, "installDecisionsPath");
+  const capabilities = capabilitiesField(value["capabilities"]);
+  const canonical = canonicalCwd(cwd);
+  for (const path of projectConfigPaths) {
+    requireAbsolutePath(path, "projectConfigPaths");
+    const projectPath = canonicalizeExistingOrNearestAncestor(path);
+    if (!isPathInside(canonical, projectPath)) {
+      throw new LspRequestContextParseError("project_config_outside_cwd", `Project LSP config path must be inside cwd: ${path}`);
+    }
+  }
+  requireAbsolutePath(userConfigPath, "userConfigPath");
+  requireAbsolutePath(installDecisionsPath, "installDecisionsPath");
+  return {
+    cwd: canonical,
+    projectConfigPaths: projectConfigPaths.map((path) => canonicalizeExistingOrNearestAncestor(path)),
+    userConfigPath,
+    installDecisionsPath,
+    capabilities
+  };
+}
+function translateProjectConfigEnv(value, cwd) {
+  if (value === undefined || value.length === 0)
+    return [join2(cwd, ".codex", "lsp-client.json")];
+  return value.split(delimiter2).filter((entry) => entry.length > 0).map((entry) => isAbsolute2(entry) ? entry : join2(cwd, entry));
+}
+function translateHomeConfigEnv(value, home, fallback) {
+  if (value === undefined || value.length === 0)
+    return join2(home, fallback);
+  return isAbsolute2(value) ? value : join2(home, value);
+}
+function canonicalCwd(cwd) {
+  const resolved = resolve5(cwd);
+  if (!existsSync5(resolved) || !statSync2(resolved).isDirectory()) {
+    throw new LspRequestContextParseError("invalid_cwd", `LSP request cwd must be an existing directory: ${cwd}`);
+  }
+  return realpathSync3(resolved);
+}
+function canonicalizeExistingOrNearestAncestor(path) {
+  let current = resolve5(path);
+  const suffix = [];
+  while (true) {
+    try {
+      const existing = realpathSync3(current);
+      return suffix.length === 0 ? existing : join2(existing, ...suffix);
+    } catch (error) {
+      if (!isMissingPathError(error))
+        throw error;
+      const parent = dirname4(current);
+      if (parent === current)
+        throw error;
+      suffix.unshift(basename2(current));
+      current = parent;
+    }
+  }
+}
+function capabilitiesField(value) {
+  if (!isRecord4(value)) {
+    throw new LspRequestContextParseError("invalid_capabilities", "LSP request capabilities must be an object.");
+  }
+  rejectUnknownFields(value, CAPABILITY_FIELDS, "capabilities");
+  const installDecisionTool = value["installDecisionTool"];
+  if (typeof installDecisionTool !== "boolean") {
+    throw new LspRequestContextParseError("invalid_install_decision_capability", "LSP request capabilities.installDecisionTool must be a boolean.");
+  }
+  return { installDecisionTool };
+}
+function stringField(value, field) {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "string" || fieldValue.length === 0) {
+    throw new LspRequestContextParseError("invalid_field", `LSP request context.${field} must be a non-empty string.`);
+  }
+  return fieldValue;
+}
+function stringArrayField(value, field) {
+  const fieldValue = value[field];
+  if (!Array.isArray(fieldValue) || !fieldValue.every((item) => typeof item === "string" && item.length > 0)) {
+    throw new LspRequestContextParseError("invalid_field", `LSP request context.${field} must be a non-empty string array.`);
+  }
+  return fieldValue;
+}
+function requireAbsolutePath(path, field) {
+  if (!isAbsolute2(path)) {
+    throw new LspRequestContextParseError("relative_path", `LSP request context.${field} must be absolute: ${path}`);
+  }
+}
+function isPathInside(parent, child) {
+  const childPath = resolve5(child);
+  const relativePath = relative4(parent, childPath);
+  return relativePath === "" || !relativePath.startsWith("..") && !isAbsolute2(relativePath);
+}
+function isMissingPathError(error) {
+  const code = errorCode(error);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+function rejectUnknownFields(value, allowed, scope) {
+  const unknown = Object.keys(value).filter((key) => !allowed.has(key));
+  if (unknown.length > 0) {
+    throw new LspRequestContextParseError("unknown_field", `Unknown LSP request ${scope} field: ${unknown.join(", ")}`);
+  }
+}
+function isRecord4(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function errorCode(error) {
+  if (!error || typeof error !== "object" || !("code" in error))
+    return;
+  const code = Reflect.get(error, "code");
+  return typeof code === "string" ? code : undefined;
+}
+
+// ../lsp-core/src/lsp/workspace-configuration-state.ts
+var ROOT_CONFIGURATION_FILES = [
+  "tsconfig.json",
+  "jsconfig.json",
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "yarn.lock",
+  "go.mod",
+  "go.sum",
+  "go.work",
+  "go.work.sum",
+  "Cargo.toml",
+  "Cargo.lock",
+  ".cargo/config",
+  ".cargo/config.toml"
+];
+
+class WorkspaceConfigurationState {
+  root;
+  initial;
+  failure;
+  constructor(root) {
+    this.root = canonicalizeExistingOrNearestAncestor(root);
+    this.initial = this.snapshot();
+  }
+  assertCurrent() {
+    if (this.failure)
+      throw this.failure;
+    try {
+      const current = this.snapshot();
+      const changed = ROOT_CONFIGURATION_FILES.filter((path) => current.get(path) !== this.initial.get(path));
+      if (changed.length > 0)
+        throw new LspConfigurationError("configuration_changed", [...changed]);
+    } catch (error) {
+      if (!(error instanceof LspConfigurationError))
+        throw error;
+      this.failure = error;
+      throw error;
+    }
+  }
+  snapshot() {
+    const result = new Map;
+    for (const relative5 of ROOT_CONFIGURATION_FILES) {
+      const path = join3(this.root, relative5);
+      try {
+        const stat = lstatSync4(path);
+        if (!stat.isFile() || realpathSync4(path) !== path) {
+          throw new Error("not a regular, unredirected configuration file");
+        }
+        const content = createHash2("sha256").update(readFileSync3(path)).digest("hex");
+        result.set(relative5, `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${content}`);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+          result.set(relative5, null);
+          continue;
+        }
+        throw new LspConfigurationError("configuration_unavailable", [relative5]);
+      }
+    }
+    return result;
+  }
+}
+
 // ../lsp-core/src/lsp/client.ts
 var DIAGNOSTICS_FRESHNESS_TIMEOUT_MS = 3000;
 var VERSIONLESS_PUBLISH_QUIESCENCE_MS = 250;
@@ -2471,10 +2828,13 @@ class LspClient extends LspClientConnection {
   documents;
   workspaceMutations;
   diagnosticsFreshnessTimeoutMs;
+  configuration;
   constructor(root, server, options = {}) {
     super(root, server, options);
+    this.configuration = new WorkspaceConfigurationState(root);
     this.diagnosticsFreshnessTimeoutMs = options.diagnosticsFreshnessTimeoutMs ?? DIAGNOSTICS_FRESHNESS_TIMEOUT_MS;
     this.documents = new WorkspaceDocumentState((method, params) => this.sendNotification(method, params), (uri) => this.diagnosticsStore.delete(uri), {
+      onDocumentRecreated: () => this.invalidateRecreatedDocument(),
       versionlessPublishQuiescenceMs: options.versionlessPublishQuiescenceMs ?? VERSIONLESS_PUBLISH_QUIESCENCE_MS
     });
     this.workspaceMutations = new WorkspaceMutationController(root, this.documents);
@@ -2482,6 +2842,16 @@ class LspClient extends LspClientConnection {
   }
   getDiagnosticPullErrors() {
     return this.diagnosticPullErrors;
+  }
+  assertConfigurationCurrent(signal) {
+    signal?.throwIfAborted();
+    this.configuration.assertCurrent();
+  }
+  async navigationRequest(method, params, options) {
+    this.assertConfigurationCurrent(options.signal);
+    const result = await this.sendRequest(method, params, options);
+    this.assertConfigurationCurrent(options.signal);
+    return result;
   }
   async openFile(filePath) {
     const absPath = this.resolveWorkspacePath(filePath);
@@ -2501,35 +2871,40 @@ class LspClient extends LspClientConnection {
     this.documents.recordPublishedDiagnostics(params);
   }
   async definition(filePath, line, character, signal) {
+    this.assertConfigurationCurrent(signal);
     const absPath = this.resolveWorkspacePath(filePath);
-    await this.openFile(absPath);
+    await this.documents.refreshOpenFiles(absPath, signal);
     const options = signal === undefined ? {} : { signal };
-    return this.sendRequest("textDocument/definition", {
+    return this.navigationRequest("textDocument/definition", {
       textDocument: { uri: pathToFileURL3(absPath).href },
       position: { line: line - 1, character }
     }, options);
   }
   async references(filePath, line, character, includeDeclaration = true, signal) {
+    this.assertConfigurationCurrent(signal);
     const absPath = this.resolveWorkspacePath(filePath);
-    await this.openFile(absPath);
+    await this.documents.refreshOpenFiles(absPath, signal);
     const options = signal === undefined ? {} : { signal };
-    return this.sendRequest("textDocument/references", {
+    return this.navigationRequest("textDocument/references", {
       textDocument: { uri: pathToFileURL3(absPath).href },
       position: { line: line - 1, character },
       context: { includeDeclaration }
     }, options);
   }
   async documentSymbols(filePath, signal) {
+    this.assertConfigurationCurrent(signal);
     const absPath = this.resolveWorkspacePath(filePath);
-    await this.openFile(absPath);
+    await this.documents.refreshOpenFiles(absPath, signal);
     const options = signal === undefined ? {} : { signal };
-    return this.sendRequest("textDocument/documentSymbol", {
+    return this.navigationRequest("textDocument/documentSymbol", {
       textDocument: { uri: pathToFileURL3(absPath).href }
     }, options);
   }
   async workspaceSymbols(query, signal) {
+    this.assertConfigurationCurrent(signal);
+    await this.documents.refreshOpenFiles(undefined, signal);
     const options = signal === undefined ? {} : { signal };
-    return this.sendRequest("workspace/symbol", { query }, options);
+    return this.navigationRequest("workspace/symbol", { query }, options);
   }
   isUnsupportedDiagnosticPullError(error) {
     if (!(error instanceof Error))
@@ -2562,6 +2937,12 @@ class LspClient extends LspClientConnection {
     };
   }
   async diagnostics(filePath, signal) {
+    this.assertConfigurationCurrent(signal);
+    const result = await this.diagnosticsInConfiguration(filePath, signal);
+    this.assertConfigurationCurrent(signal);
+    return result;
+  }
+  async diagnosticsInConfiguration(filePath, signal) {
     signal?.throwIfAborted();
     const absPath = this.resolveWorkspacePath(filePath);
     const uri = pathToFileURL3(absPath).href;
@@ -2627,17 +3008,19 @@ class LspClient extends LspClientConnection {
     }
   }
   async prepareRename(filePath, line, character, signal) {
+    this.assertConfigurationCurrent(signal);
     const absPath = this.resolveWorkspacePath(filePath);
-    await this.openFile(absPath);
+    await this.documents.refreshOpenFiles(absPath, signal);
     const options = signal === undefined ? {} : { signal };
-    return this.sendRequest("textDocument/prepareRename", {
+    return this.navigationRequest("textDocument/prepareRename", {
       textDocument: { uri: pathToFileURL3(absPath).href },
       position: { line: line - 1, character }
     }, options);
   }
   async rename(filePath, line, character, newName, signal) {
+    this.assertConfigurationCurrent(signal);
     const absPath = this.resolveWorkspacePath(filePath);
-    await this.openFile(absPath);
+    await this.documents.refreshOpenFiles(absPath, signal);
     const acquired = this.workspaceMutations.acquire(signal);
     if (!acquired.success)
       return { edit: null, apply: acquired.result };
@@ -2648,7 +3031,7 @@ class LspClient extends LspClientConnection {
         position: { line: line - 1, character },
         newName
       };
-      const edit = preCommitSignal === undefined ? await this.sendRequest("textDocument/rename", renameParams) : await this.sendRequest("textDocument/rename", renameParams, {
+      const edit = preCommitSignal === undefined ? await this.navigationRequest("textDocument/rename", renameParams, {}) : await this.navigationRequest("textDocument/rename", renameParams, {
         signal: preCommitSignal.signal
       });
       return await this.workspaceMutations.reconcileRename(acquired.lease, edit);
@@ -2658,7 +3041,7 @@ class LspClient extends LspClientConnection {
     }
   }
   resolveWorkspacePath(filePath) {
-    return resolve5(this.root, filePath);
+    return resolve6(this.root, filePath);
   }
 }
 function waitForDiagnosticsActivity(wait, signal) {
@@ -2666,7 +3049,7 @@ function waitForDiagnosticsActivity(wait, signal) {
     return wait;
   if (signal.aborted)
     return Promise.reject(abortError2(signal));
-  return new Promise((resolve6, reject) => {
+  return new Promise((resolve7, reject) => {
     const onAbort = () => {
       signal.removeEventListener("abort", onAbort);
       reject(abortError2(signal));
@@ -2674,7 +3057,7 @@ function waitForDiagnosticsActivity(wait, signal) {
     signal.addEventListener("abort", onAbort, { once: true });
     wait.then(() => {
       signal.removeEventListener("abort", onAbort);
-      resolve6();
+      resolve7();
     }, (error) => {
       signal.removeEventListener("abort", onAbort);
       reject(error);
@@ -2742,7 +3125,7 @@ async function stopClientBestEffort(client) {
 function awaitWithSignal(promise, signal) {
   if (!signal)
     return promise;
-  return new Promise((resolve6, reject) => {
+  return new Promise((resolve7, reject) => {
     let settled = false;
     const onAbort = () => {
       if (settled)
@@ -2760,7 +3143,7 @@ function awaitWithSignal(promise, signal) {
         return;
       settled = true;
       signal.removeEventListener("abort", onAbort);
-      resolve6(value);
+      resolve7(value);
     }, (err) => {
       if (settled)
         return;
@@ -2901,9 +3284,11 @@ class LspManager {
     newManaged.lastUsedAt = this.now();
     return client;
   }
-  releaseClient(root, serverId) {
+  releaseClient(root, serverId, client) {
     const key = this.getKey(root, serverId);
     const managed = this.clients.get(key);
+    if (client && managed?.client !== client)
+      return;
     if (managed && managed.refCount > 0) {
       managed.refCount--;
       managed.lastUsedAt = this.now();
@@ -3060,7 +3445,7 @@ ${body}` : `${body}
   await writeChunk(output, payload);
 }
 function writeChunk(output, chunk) {
-  return new Promise((resolve6, reject) => {
+  return new Promise((resolve7, reject) => {
     let settled = false;
     const onError = (error) => {
       if (settled)
@@ -3080,7 +3465,7 @@ function writeChunk(output, chunk) {
           return;
         }
         output.removeListener("error", onError);
-        resolve6();
+        resolve7();
       });
     } catch (error) {
       output.removeListener("error", onError);
@@ -3321,189 +3706,10 @@ function createIdleTimer(idleTimeoutMs, log, onTimeout) {
 }
 // ../lsp-core/src/lsp/client-wrapper.ts
 import { existsSync as existsSync9, statSync as statSync3 } from "node:fs";
-import { dirname as dirname6, join as join4, resolve as resolve7 } from "node:path";
-
-// ../lsp-core/src/request-context.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync as existsSync5, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
-import { homedir } from "node:os";
-import { basename as basename2, delimiter as delimiter2, dirname as dirname4, isAbsolute as isAbsolute2, join as join2, relative as relative4, resolve as resolve6 } from "node:path";
-
-class LspRequestContextParseError extends Error {
-  code;
-  name = "LspRequestContextParseError";
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
-
-class LspRequestContextUnavailableError extends Error {
-  name = "LspRequestContextUnavailableError";
-  constructor() {
-    super("LSP request context is required. Standalone MCP startup must install one with runWithRequestContext(createStandaloneMcpRequestContext()).");
-  }
-}
-var storage = new AsyncLocalStorage;
-var CONTEXT_FIELDS = new Set(["cwd", "projectConfigPaths", "userConfigPath", "installDecisionsPath", "capabilities"]);
-var CAPABILITY_FIELDS = new Set(["installDecisionTool"]);
-function runWithRequestContext(context, fn) {
-  return storage.run(context, fn);
-}
-function lspRequestContext() {
-  const context = storage.getStore();
-  if (!context)
-    throw new LspRequestContextUnavailableError;
-  return context;
-}
-function contextCwd() {
-  return lspRequestContext().cwd;
-}
-function contextEnv(key) {
-  const context = lspRequestContext();
-  if (key === "LSP_TOOLS_MCP_PROJECT_CONFIG")
-    return context.projectConfigPaths.join(delimiter2);
-  if (key === "LSP_TOOLS_MCP_USER_CONFIG")
-    return context.userConfigPath;
-  if (key === "LSP_TOOLS_MCP_INSTALL_DECISIONS")
-    return context.installDecisionsPath;
-  return;
-}
-function createStandaloneMcpRequestContext(input = {}) {
-  const env = input.env ?? process.env;
-  const cwd = canonicalCwd(input.cwd ?? process.cwd());
-  const home = input.homeDir ?? homedir();
-  const projectConfigPaths = translateProjectConfigEnv(env["LSP_TOOLS_MCP_PROJECT_CONFIG"], cwd);
-  const userConfigPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_USER_CONFIG"], home, ".codex/lsp-client.json");
-  const installDecisionsPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_INSTALL_DECISIONS"], home, ".codex/lsp-install-decisions.json");
-  return parseLspRequestContext({
-    cwd,
-    projectConfigPaths,
-    userConfigPath,
-    installDecisionsPath,
-    capabilities: { installDecisionTool: true }
-  });
-}
-function parseLspRequestContext(value) {
-  if (!isRecord4(value)) {
-    throw new LspRequestContextParseError("invalid_context", "LSP request context must be an object.");
-  }
-  rejectUnknownFields(value, CONTEXT_FIELDS, "context");
-  const cwd = stringField(value, "cwd");
-  const projectConfigPaths = stringArrayField(value, "projectConfigPaths");
-  const userConfigPath = stringField(value, "userConfigPath");
-  const installDecisionsPath = stringField(value, "installDecisionsPath");
-  const capabilities = capabilitiesField(value["capabilities"]);
-  const canonical = canonicalCwd(cwd);
-  for (const path of projectConfigPaths) {
-    requireAbsolutePath(path, "projectConfigPaths");
-    const projectPath = canonicalizeExistingOrNearestAncestor(path);
-    if (!isPathInside(canonical, projectPath)) {
-      throw new LspRequestContextParseError("project_config_outside_cwd", `Project LSP config path must be inside cwd: ${path}`);
-    }
-  }
-  requireAbsolutePath(userConfigPath, "userConfigPath");
-  requireAbsolutePath(installDecisionsPath, "installDecisionsPath");
-  return {
-    cwd: canonical,
-    projectConfigPaths: projectConfigPaths.map((path) => canonicalizeExistingOrNearestAncestor(path)),
-    userConfigPath,
-    installDecisionsPath,
-    capabilities
-  };
-}
-function translateProjectConfigEnv(value, cwd) {
-  if (value === undefined || value.length === 0)
-    return [join2(cwd, ".codex", "lsp-client.json")];
-  return value.split(delimiter2).filter((entry) => entry.length > 0).map((entry) => isAbsolute2(entry) ? entry : join2(cwd, entry));
-}
-function translateHomeConfigEnv(value, home, fallback) {
-  if (value === undefined || value.length === 0)
-    return join2(home, fallback);
-  return isAbsolute2(value) ? value : join2(home, value);
-}
-function canonicalCwd(cwd) {
-  const resolved = resolve6(cwd);
-  if (!existsSync5(resolved) || !statSync2(resolved).isDirectory()) {
-    throw new LspRequestContextParseError("invalid_cwd", `LSP request cwd must be an existing directory: ${cwd}`);
-  }
-  return realpathSync3(resolved);
-}
-function canonicalizeExistingOrNearestAncestor(path) {
-  let current = resolve6(path);
-  const suffix = [];
-  while (true) {
-    try {
-      const existing = realpathSync3(current);
-      return suffix.length === 0 ? existing : join2(existing, ...suffix);
-    } catch (error) {
-      if (!isMissingPathError(error))
-        throw error;
-      const parent = dirname4(current);
-      if (parent === current)
-        throw error;
-      suffix.unshift(basename2(current));
-      current = parent;
-    }
-  }
-}
-function capabilitiesField(value) {
-  if (!isRecord4(value)) {
-    throw new LspRequestContextParseError("invalid_capabilities", "LSP request capabilities must be an object.");
-  }
-  rejectUnknownFields(value, CAPABILITY_FIELDS, "capabilities");
-  const installDecisionTool = value["installDecisionTool"];
-  if (typeof installDecisionTool !== "boolean") {
-    throw new LspRequestContextParseError("invalid_install_decision_capability", "LSP request capabilities.installDecisionTool must be a boolean.");
-  }
-  return { installDecisionTool };
-}
-function stringField(value, field) {
-  const fieldValue = value[field];
-  if (typeof fieldValue !== "string" || fieldValue.length === 0) {
-    throw new LspRequestContextParseError("invalid_field", `LSP request context.${field} must be a non-empty string.`);
-  }
-  return fieldValue;
-}
-function stringArrayField(value, field) {
-  const fieldValue = value[field];
-  if (!Array.isArray(fieldValue) || !fieldValue.every((item) => typeof item === "string" && item.length > 0)) {
-    throw new LspRequestContextParseError("invalid_field", `LSP request context.${field} must be a non-empty string array.`);
-  }
-  return fieldValue;
-}
-function requireAbsolutePath(path, field) {
-  if (!isAbsolute2(path)) {
-    throw new LspRequestContextParseError("relative_path", `LSP request context.${field} must be absolute: ${path}`);
-  }
-}
-function isPathInside(parent, child) {
-  const childPath = resolve6(child);
-  const relativePath = relative4(parent, childPath);
-  return relativePath === "" || !relativePath.startsWith("..") && !isAbsolute2(relativePath);
-}
-function isMissingPathError(error) {
-  const code = errorCode(error);
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-function rejectUnknownFields(value, allowed, scope) {
-  const unknown = Object.keys(value).filter((key) => !allowed.has(key));
-  if (unknown.length > 0) {
-    throw new LspRequestContextParseError("unknown_field", `Unknown LSP request ${scope} field: ${unknown.join(", ")}`);
-  }
-}
-function isRecord4(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function errorCode(error) {
-  if (!error || typeof error !== "object" || !("code" in error))
-    return;
-  const code = Reflect.get(error, "code");
-  return typeof code === "string" ? code : undefined;
-}
+import { dirname as dirname6, join as join5, resolve as resolve7 } from "node:path";
 
 // ../lsp-core/src/lsp/server-install-state.ts
-import { existsSync as existsSync6, mkdirSync, readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync6, mkdirSync, readFileSync as readFileSync4, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname5 } from "node:path";
 function getInstallDecisionsPath() {
   return lspRequestContext().installDecisionsPath;
@@ -3513,7 +3719,7 @@ function loadInstallDecisions() {
   if (!existsSync6(path))
     return {};
   try {
-    const parsed = JSON.parse(readFileSync3(path, "utf8"));
+    const parsed = JSON.parse(readFileSync4(path, "utf8"));
     return isInstallDecisions(parsed) ? parsed : {};
   } catch {
     return {};
@@ -3551,7 +3757,7 @@ function isRecord5(value) {
 }
 
 // ../lsp-core/src/lsp/config-loader.ts
-import { existsSync as existsSync7, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
 
 // ../lsp-core/src/lsp/server-definitions.ts
 var LSP_INSTALL_HINTS = {
@@ -3711,7 +3917,7 @@ function loadJsonFile(path) {
   if (!existsSync7(path))
     return null;
   try {
-    const parsed = JSON.parse(readFileSync4(path, "utf-8"));
+    const parsed = JSON.parse(readFileSync5(path, "utf-8"));
     return isConfigJson(parsed) ? parsed : null;
   } catch {
     return null;
@@ -3897,7 +4103,7 @@ function getDisabledServerIds() {
 
 // ../lsp-core/src/lsp/server-installation.ts
 import { existsSync as existsSync8 } from "node:fs";
-import { delimiter as delimiter3, join as join3 } from "node:path";
+import { delimiter as delimiter3, join as join4 } from "node:path";
 function isServerInstalled(command, _workingDirectory) {
   if (command.length === 0)
     return false;
@@ -3926,7 +4132,7 @@ function isServerInstalled(command, _workingDirectory) {
   const paths = pathEnv.split(delimiter3);
   for (const p of paths) {
     for (const suffix of exts) {
-      if (existsSync8(join3(p, cmd + suffix))) {
+      if (existsSync8(join4(p, cmd + suffix))) {
         return true;
       }
     }
@@ -4039,7 +4245,7 @@ function findWorkspaceRoot(filePath) {
   let prevDir = "";
   while (dir !== prevDir) {
     for (const marker of WORKSPACE_MARKERS) {
-      if (existsSync9(join4(dir, marker))) {
+      if (existsSync9(join5(dir, marker))) {
         return dir;
       }
     }
@@ -4151,8 +4357,15 @@ async function withLspClient(filePath, fn, toolName, options = {}) {
   const acquireAndCall = async (allowRetry) => {
     const client = await manager2.getClient(root, server2, options.signal);
     try {
-      return await fn(client, root);
+      client.assertConfigurationCurrent(options.signal);
+      const value = await fn(client, root);
+      client.assertConfigurationCurrent(options.signal);
+      return value;
     } catch (err) {
+      if (err instanceof LspConfigurationError) {
+        manager2.invalidateClient(root, server2.id, client);
+        throw err;
+      }
       if (allowRetry && READ_ONLY_RETRY_TOOLS.has(toolName) && isLspDeadConnectionError(err)) {
         manager2.invalidateClient(root, server2.id, client);
         return acquireAndCall(false);
@@ -4164,15 +4377,15 @@ async function withLspClient(filePath, fn, toolName, options = {}) {
       }
       throw err;
     } finally {
-      manager2.releaseClient(root, server2.id);
+      manager2.releaseClient(root, server2.id, client);
     }
   };
   return acquireAndCall(true);
 }
 
 // ../lsp-core/src/lsp/directory-diagnostics.ts
-import { existsSync as existsSync10, lstatSync as lstatSync4, readdirSync as readdirSync3 } from "node:fs";
-import { join as join5, resolve as resolve8 } from "node:path";
+import { existsSync as existsSync10, lstatSync as lstatSync5, readdirSync as readdirSync3 } from "node:fs";
+import { join as join6, resolve as resolve8 } from "node:path";
 
 // ../lsp-core/src/lsp/formatters.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -4302,10 +4515,10 @@ function collectFilesWithExtension(dir, extension, maxFiles) {
     for (const entry of entries) {
       if (files.length >= maxFiles)
         return;
-      const fullPath = join5(currentDir, entry);
+      const fullPath = join6(currentDir, entry);
       let stat;
       try {
-        stat = lstatSync4(fullPath);
+        stat = lstatSync5(fullPath);
       } catch {
         continue;
       }
@@ -4383,7 +4596,7 @@ async function aggregateDiagnosticsForDirectory(directory, extension, severity, 
     });
     await Promise.all(workers);
   } finally {
-    manager2.releaseClient(root, server2.id);
+    manager2.releaseClient(root, server2.id, client);
   }
   const displayDiagnostics = allDiagnostics.slice(0, DEFAULT_MAX_DIAGNOSTICS);
   const wasDiagCapped = allDiagnostics.length > DEFAULT_MAX_DIAGNOSTICS;
@@ -4414,8 +4627,8 @@ async function aggregateDiagnosticsForDirectory(directory, extension, severity, 
 }
 
 // ../lsp-core/src/lsp/infer-extension.ts
-import { lstatSync as lstatSync5, readdirSync as readdirSync4 } from "node:fs";
-import { join as join6 } from "node:path";
+import { lstatSync as lstatSync6, readdirSync as readdirSync4 } from "node:fs";
+import { join as join7 } from "node:path";
 var SKIP_DIRECTORIES2 = new Set(["node_modules", ".git", "dist", "build", ".next", "out"]);
 var MAX_SCAN_ENTRIES = 500;
 function inferExtensionFromDirectory(directory) {
@@ -4433,10 +4646,10 @@ function inferExtensionFromDirectory(directory) {
     for (const entry of entries) {
       if (scanned >= MAX_SCAN_ENTRIES)
         return;
-      const fullPath = join6(dir, entry);
+      const fullPath = join7(dir, entry);
       let stat;
       try {
-        stat = lstatSync5(fullPath);
+        stat = lstatSync6(fullPath);
       } catch {
         continue;
       }
@@ -4506,6 +4719,7 @@ function missingDependencyResult(error, details) {
   if (!message)
     return null;
   return {
+    isError: true,
     content: [{ type: "text", text: message }],
     details: {
       ...details,
@@ -4714,10 +4928,18 @@ async function executeLspGotoDefinition(params, signal) {
   try {
     const result = await withLspClient(filePath, async (client) => client.definition(filePath, line, character, signal), "definition", clientOptions(signal));
     const locations = !result ? [] : Array.isArray(result) ? result : [result];
-    const details = { filePath, line, character, locations };
+    const details = {
+      filePath,
+      line,
+      character,
+      locations,
+      analysisState: "unknown",
+      resultState: locations.length === 0 ? "empty" : "locations",
+      absenceEstablished: false
+    };
     if (locations.length === 0)
-      return text("No definition found", details);
-    return text(locations.map(formatLocation).join(`
+      return text("No definition locations returned. Analysis readiness unknown; this does not establish absence.", details);
+    return text(["LSP navigation locations (may include aliases; analysis readiness unknown):", ...locations.map(formatLocation)].join(`
 `), details);
   } catch (error) {
     const missingDependency = missingDependencyResult(error, {
@@ -4748,11 +4970,15 @@ async function executeLspFindReferences(params, signal) {
       character,
       references,
       totalReferences: total,
-      truncated
+      truncated,
+      analysisState: "unknown",
+      resultState: total === 0 ? "empty" : "references",
+      absenceEstablished: false
     };
     if (total === 0)
-      return text("No references found", details);
+      return text("No references returned. Analysis readiness unknown; this does not establish absence.", details);
     const output = [
+      "LSP references (analysis readiness and completeness not established):",
       ...truncated ? [`Found ${total} references (showing first ${DEFAULT_MAX_REFERENCES}):`] : [],
       ...limited.map(formatLocation)
     ].join(`
@@ -4830,7 +5056,11 @@ function objectSchema(properties, required = []) {
 // ../lsp-core/src/tools/status.ts
 async function executeLspStatus() {
   const servers = getAllServers();
-  const snapshots = getLspManager().getSnapshot();
+  const snapshots = getLspManager().getSnapshot().map((snapshot) => ({
+    ...snapshot,
+    protocolState: !snapshot.alive ? "dead" : snapshot.isInitializing ? "initializing" : "initialized",
+    analysisState: "unknown"
+  }));
   const installed = servers.filter((server2) => server2.installed && !server2.disabled);
   const configuredLines = servers.map((server2) => {
     const state = server2.disabled ? "disabled" : server2.installed ? "installed" : "missing";
@@ -4847,6 +5077,7 @@ async function executeLspStatus() {
     ...configuredLines,
     "",
     `Active LSP clients: ${snapshots.length}`,
+    "Client state describes process/protocol lifecycle only. Analysis readiness is unknown.",
     ...activeLines
   ];
   return text(lines.join(`
@@ -5040,7 +5271,40 @@ async function executeLspTool(name, params, signal) {
   const tool = LSP_MCP_TOOLS.find((candidate) => matchesToolName(candidate, name));
   if (!tool)
     throw new Error(`Unknown LSP tool: ${name}`);
-  return tool.execute(params, signal);
+  try {
+    const result = await tool.execute(params, signal);
+    if (!result.isError)
+      return result;
+    return {
+      ...result,
+      details: { ...isRecord7(result.details) ? result.details : {}, analysisState: "unavailable", resultState: "error" }
+    };
+  } catch (error) {
+    if (error instanceof LspConfigurationError) {
+      return text(error.message, {
+        error: error.message,
+        errorKind: error.kind,
+        analysisState: "unavailable",
+        resultState: "error",
+        retryable: true,
+        retryMode: "explicit-next-call",
+        configurationScope: "root-manifests",
+        configurationPaths: error.paths
+      }, true);
+    }
+    if (error instanceof Error && "code" in error && error.code === -32801) {
+      return text(`Analysis unavailable: ${error.message}. Retry explicitly; no automatic retry was performed.`, {
+        error: error.message,
+        errorKind: "content_modified",
+        backendCode: error.code,
+        analysisState: "unavailable",
+        resultState: "error",
+        retryable: true,
+        retryMode: "explicit-next-call"
+      }, true);
+    }
+    throw error;
+  }
 }
 function matchesToolName(tool, name) {
   return tool.name === name || (tool.aliases?.includes(name) ?? false);

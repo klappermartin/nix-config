@@ -21,10 +21,13 @@ Original archive: <https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-
 | `skills/security-review/` | local adaptation of upstream `security-review` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
 | `skills/visual-qa/` | `packages/shared-skills/skills/visual-qa/` | upstream Sustainable Use License, retained as `LICENSE.upstream.md` |
 
-The LSP file is an unmodified, self-contained ESM bundle, renamed `.mjs` so Node
+The LSP file is a locally patched, self-contained ESM bundle, renamed `.mjs` so Node
 does not need the parent package manifest. It imports Node built-ins only and
 does not require the old monorepo, plugin, or node_modules. Historical source-path
-comments and protocol identifiers inside it are upstream provenance.
+comments and protocol identifiers inside it are upstream provenance. The
+[LSP snapshot record](lsp-tools-mcp/README.md) contains the source revision,
+open-document synchronization patch, reproducible build instructions, and
+qualification limits.
 Its independent upstream is <https://github.com/code-yeongyu/lsp-tools-mcp>;
 the AST skill also has an independent upstream at
 <https://github.com/code-yeongyu/ast-grep-skill>.

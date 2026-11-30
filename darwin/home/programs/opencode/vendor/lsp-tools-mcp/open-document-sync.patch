@@ -1,0 +1,1203 @@
+diff --git a/packages/lsp-core/src/lsp/client-wrapper.ts b/packages/lsp-core/src/lsp/client-wrapper.ts
+index a132be2..092c6b9 100644
+--- a/packages/lsp-core/src/lsp/client-wrapper.ts
++++ b/packages/lsp-core/src/lsp/client-wrapper.ts
+@@ -10,6 +10,7 @@ import type { LspClient } from "./client.js";
+ import { effectiveExtension } from "./effective-extension.js";
+ import {
+ 	isLspDeadConnectionError,
++	LspConfigurationError,
+ 	LspInvalidPathError,
+ 	LspRequestTimeoutError,
+ 	LspServerInitializingError,
+@@ -181,8 +182,15 @@ export async function withLspClient<T>(
+ 		const client = await manager.getClient(root, server, options.signal);
+ 
+ 		try {
+-			return await fn(client, root);
++			client.assertConfigurationCurrent(options.signal);
++			const value = await fn(client, root);
++			client.assertConfigurationCurrent(options.signal);
++			return value;
+ 		} catch (err) {
++			if (err instanceof LspConfigurationError) {
++				manager.invalidateClient(root, server.id, client);
++				throw err;
++			}
+ 			if (allowRetry && READ_ONLY_RETRY_TOOLS.has(toolName) && isLspDeadConnectionError(err)) {
+ 				manager.invalidateClient(root, server.id, client);
+ 				return acquireAndCall(false);
+@@ -195,7 +203,7 @@ export async function withLspClient<T>(
+ 			}
+ 			throw err;
+ 		} finally {
+-			manager.releaseClient(root, server.id);
++			manager.releaseClient(root, server.id, client);
+ 		}
+ 	};
+ 
+diff --git a/packages/lsp-core/src/lsp/client.ts b/packages/lsp-core/src/lsp/client.ts
+index ff58677..155828f 100644
+--- a/packages/lsp-core/src/lsp/client.ts
++++ b/packages/lsp-core/src/lsp/client.ts
+@@ -19,6 +19,7 @@ import { LspRequestTimeoutError } from "./errors.js";
+ import { WorkspaceDocumentState } from "./workspace-document-state.js";
+ import type { LspRenameResult, WorkspaceEditCommitIo } from "./workspace-edit-types.js";
+ import { WorkspaceMutationController } from "./workspace-mutation-controller.js";
++import { WorkspaceConfigurationState } from "./workspace-configuration-state.js";
+ 
+ const DIAGNOSTICS_FRESHNESS_TIMEOUT_MS = 3_000;
+ const VERSIONLESS_PUBLISH_QUIESCENCE_MS = 250;
+@@ -41,15 +42,18 @@ export class LspClient extends LspClientConnection {
+ 	private readonly documents: WorkspaceDocumentState;
+ 	private readonly workspaceMutations: WorkspaceMutationController;
+ 	private readonly diagnosticsFreshnessTimeoutMs: number;
++	private readonly configuration: WorkspaceConfigurationState;
+ 
+ 	constructor(root: string, server: ResolvedServer, options: LspClientOptions = {}) {
+ 		super(root, server, options);
++		this.configuration = new WorkspaceConfigurationState(root);
+ 		this.diagnosticsFreshnessTimeoutMs =
+ 			options.diagnosticsFreshnessTimeoutMs ?? DIAGNOSTICS_FRESHNESS_TIMEOUT_MS;
+ 		this.documents = new WorkspaceDocumentState(
+ 			(method, params) => this.sendNotification(method, params),
+ 			(uri) => this.diagnosticsStore.delete(uri),
+ 			{
++				onDocumentRecreated: () => this.invalidateRecreatedDocument(),
+ 				versionlessPublishQuiescenceMs:
+ 					options.versionlessPublishQuiescenceMs ?? VERSIONLESS_PUBLISH_QUIESCENCE_MS,
+ 			},
+@@ -62,6 +66,18 @@ export class LspClient extends LspClientConnection {
+ 		return this.diagnosticPullErrors;
+ 	}
+ 
++	assertConfigurationCurrent(signal?: AbortSignal): void {
++		signal?.throwIfAborted();
++		this.configuration.assertCurrent();
++	}
++
++	private async navigationRequest<T>(method: string, params: unknown, options: { signal?: AbortSignal }): Promise<T> {
++		this.assertConfigurationCurrent(options.signal);
++		const result = await this.sendRequest<T>(method, params, options);
++		this.assertConfigurationCurrent(options.signal);
++		return result;
++	}
++
+ 	async openFile(filePath: string): Promise<void> {
+ 		const absPath = this.resolveWorkspacePath(filePath);
+ 		await this.documents.openFile(absPath);
+@@ -94,10 +110,11 @@ export class LspClient extends LspClientConnection {
+ 		character: number,
+ 		signal?: AbortSignal,
+ 	): Promise<Location | LocationLink | Array<Location | LocationLink> | null> {
++		this.assertConfigurationCurrent(signal);
+ 		const absPath = this.resolveWorkspacePath(filePath);
+-		await this.openFile(absPath);
++		await this.documents.refreshOpenFiles(absPath, signal);
+ 		const options = signal === undefined ? {} : { signal };
+-		return this.sendRequest<Location | LocationLink | Array<Location | LocationLink> | null>(
++		return this.navigationRequest<Location | LocationLink | Array<Location | LocationLink> | null>(
+ 			"textDocument/definition",
+ 			{
+ 				textDocument: { uri: pathToFileURL(absPath).href },
+@@ -114,10 +131,11 @@ export class LspClient extends LspClientConnection {
+ 		includeDeclaration = true,
+ 		signal?: AbortSignal,
+ 	): Promise<Location[]> {
++		this.assertConfigurationCurrent(signal);
+ 		const absPath = this.resolveWorkspacePath(filePath);
+-		await this.openFile(absPath);
++		await this.documents.refreshOpenFiles(absPath, signal);
+ 		const options = signal === undefined ? {} : { signal };
+-		return this.sendRequest<Location[]>("textDocument/references", {
++		return this.navigationRequest<Location[]>("textDocument/references", {
+ 			textDocument: { uri: pathToFileURL(absPath).href },
+ 			position: { line: line - 1, character },
+ 			context: { includeDeclaration },
+@@ -125,17 +143,20 @@ export class LspClient extends LspClientConnection {
+ 	}
+ 
+ 	async documentSymbols(filePath: string, signal?: AbortSignal): Promise<Array<DocumentSymbol | SymbolInfo>> {
++		this.assertConfigurationCurrent(signal);
+ 		const absPath = this.resolveWorkspacePath(filePath);
+-		await this.openFile(absPath);
++		await this.documents.refreshOpenFiles(absPath, signal);
+ 		const options = signal === undefined ? {} : { signal };
+-		return this.sendRequest<Array<DocumentSymbol | SymbolInfo>>("textDocument/documentSymbol", {
++		return this.navigationRequest<Array<DocumentSymbol | SymbolInfo>>("textDocument/documentSymbol", {
+ 			textDocument: { uri: pathToFileURL(absPath).href },
+ 		}, options);
+ 	}
+ 
+ 	async workspaceSymbols(query: string, signal?: AbortSignal): Promise<SymbolInfo[]> {
++		this.assertConfigurationCurrent(signal);
++		await this.documents.refreshOpenFiles(undefined, signal);
+ 		const options = signal === undefined ? {} : { signal };
+-		return this.sendRequest<SymbolInfo[]>("workspace/symbol", { query }, options);
++		return this.navigationRequest<SymbolInfo[]>("workspace/symbol", { query }, options);
+ 	}
+ 
+ 	private isUnsupportedDiagnosticPullError(error: unknown): boolean {
+@@ -177,6 +198,13 @@ export class LspClient extends LspClientConnection {
+ 	}
+ 
+ 	async diagnostics(filePath: string, signal?: AbortSignal): Promise<LspDiagnosticsResult> {
++		this.assertConfigurationCurrent(signal);
++		const result = await this.diagnosticsInConfiguration(filePath, signal);
++		this.assertConfigurationCurrent(signal);
++		return result;
++	}
++
++	private async diagnosticsInConfiguration(filePath: string, signal?: AbortSignal): Promise<LspDiagnosticsResult> {
+ 		signal?.throwIfAborted();
+ 		const absPath = this.resolveWorkspacePath(filePath);
+ 		const uri = pathToFileURL(absPath).href;
+@@ -262,10 +290,11 @@ export class LspClient extends LspClientConnection {
+ 		character: number,
+ 		signal?: AbortSignal,
+ 	): Promise<PrepareRenameResult | PrepareRenameDefaultBehavior | Range | null> {
++		this.assertConfigurationCurrent(signal);
+ 		const absPath = this.resolveWorkspacePath(filePath);
+-		await this.openFile(absPath);
++		await this.documents.refreshOpenFiles(absPath, signal);
+ 		const options = signal === undefined ? {} : { signal };
+-		return this.sendRequest<PrepareRenameResult | PrepareRenameDefaultBehavior | Range | null>(
++		return this.navigationRequest<PrepareRenameResult | PrepareRenameDefaultBehavior | Range | null>(
+ 			"textDocument/prepareRename",
+ 			{
+ 				textDocument: { uri: pathToFileURL(absPath).href },
+@@ -282,8 +311,9 @@ export class LspClient extends LspClientConnection {
+ 		newName: string,
+ 		signal?: AbortSignal,
+ 	): Promise<LspRenameResult> {
++		this.assertConfigurationCurrent(signal);
+ 		const absPath = this.resolveWorkspacePath(filePath);
+-		await this.openFile(absPath);
++		await this.documents.refreshOpenFiles(absPath, signal);
+ 		const acquired = this.workspaceMutations.acquire(signal);
+ 		if (!acquired.success) return { edit: null, apply: acquired.result };
+ 		const preCommitSignal = createPreCommitAbortSignal(signal, () =>
+@@ -297,8 +327,8 @@ export class LspClient extends LspClientConnection {
+ 			};
+ 			const edit =
+ 				preCommitSignal === undefined
+-					? await this.sendRequest<WorkspaceEdit | null>("textDocument/rename", renameParams)
+-					: await this.sendRequest<WorkspaceEdit | null>("textDocument/rename", renameParams, {
++					? await this.navigationRequest<WorkspaceEdit | null>("textDocument/rename", renameParams, {})
++					: await this.navigationRequest<WorkspaceEdit | null>("textDocument/rename", renameParams, {
+ 							signal: preCommitSignal.signal,
+ 						});
+ 			return await this.workspaceMutations.reconcileRename(acquired.lease, edit);
+diff --git a/packages/lsp-core/src/lsp/connection.ts b/packages/lsp-core/src/lsp/connection.ts
+index ebf7562..8e9ec6a 100644
+--- a/packages/lsp-core/src/lsp/connection.ts
++++ b/packages/lsp-core/src/lsp/connection.ts
+@@ -4,6 +4,7 @@ import { LspClientTransport } from "./transport.js";
+ 
+ interface InitializeCapabilities {
+ 	readonly diagnosticProvider?: unknown;
++	readonly executeCommandProvider?: { readonly commands?: readonly string[] };
+ }
+ 
+ function supportsDiagnosticPull(capabilities: InitializeCapabilities | undefined): boolean {
+@@ -12,6 +13,21 @@ function supportsDiagnosticPull(capabilities: InitializeCapabilities | undefined
+ }
+ 
+ export class LspClientConnection extends LspClientTransport {
++	private supportsTypeScriptRequests = false;
++
++	protected async invalidateRecreatedDocument(): Promise<void> {
++		if (!this.supportsTypeScriptRequests) return;
++		// Reopening a deleted file does not clear tsserver's failed module resolutions.
++		const result = await this.sendRequest<{ readonly success?: boolean } | null>(
++			"workspace/executeCommand",
++			{
++				command: "typescript.tsserverRequest",
++				arguments: ["reloadProjects", {}, { expectsResult: true, lowPriority: false }],
++			},
++		);
++		if (result?.success !== true) throw new Error("TypeScript project reload was not acknowledged");
++	}
++
+ 	async initialize(): Promise<void> {
+ 		const rootUri = pathToFileURL(this.root).href;
+ 		const result = await this.sendRequest<{ readonly capabilities?: InitializeCapabilities }>(
+@@ -71,6 +87,8 @@ export class LspClientConnection extends LspClientTransport {
+ 			{ timeoutMs: this.initializeTimeoutMs },
+ 		);
+ 		this.setDiagnosticPullSupported(supportsDiagnosticPull(result?.capabilities));
++		this.supportsTypeScriptRequests =
++			result?.capabilities?.executeCommandProvider?.commands?.includes("typescript.tsserverRequest") ?? false;
+ 		await this.sendNotification("initialized");
+ 		await this.sendNotification("workspace/didChangeConfiguration", {
+ 			settings: { json: { validate: { enable: true } } },
+diff --git a/packages/lsp-core/src/lsp/directory-diagnostics.ts b/packages/lsp-core/src/lsp/directory-diagnostics.ts
+index 443d66e..5f7cec2 100644
+--- a/packages/lsp-core/src/lsp/directory-diagnostics.ts
++++ b/packages/lsp-core/src/lsp/directory-diagnostics.ts
+@@ -152,7 +152,7 @@ export async function aggregateDiagnosticsForDirectory(
+ 		});
+ 		await Promise.all(workers);
+ 	} finally {
+-		manager.releaseClient(root, server.id);
++		manager.releaseClient(root, server.id, client);
+ 	}
+ 
+ 	const displayDiagnostics = allDiagnostics.slice(0, DEFAULT_MAX_DIAGNOSTICS);
+diff --git a/packages/lsp-core/src/lsp/errors.ts b/packages/lsp-core/src/lsp/errors.ts
+index 3c99096..cfe77c5 100644
+--- a/packages/lsp-core/src/lsp/errors.ts
++++ b/packages/lsp-core/src/lsp/errors.ts
+@@ -2,6 +2,17 @@ import type { ServerLookupResult } from "./types.js";
+ 
+ export type FailedServerLookupResult = Exclude<ServerLookupResult, { status: "found" }>;
+ 
++export class LspConfigurationError extends Error {
++	override readonly name = "LspConfigurationError";
++
++	constructor(
++		readonly kind: "configuration_changed" | "configuration_unavailable",
++		readonly paths: string[],
++	) {
++		super(`LSP configuration ${kind === "configuration_changed" ? "changed" : "cannot be verified"} (${paths.join(", ")}). Analysis unavailable; no result was served. Retry explicitly to acquire a fresh client.`);
++	}
++}
++
+ export class LspConnectionClosedError extends Error {
+ 	override readonly name = "LspConnectionClosedError";
+ 
+diff --git a/packages/lsp-core/src/lsp/fixtures/workspace-edit-server.mjs b/packages/lsp-core/src/lsp/fixtures/workspace-edit-server.mjs
+index 377ae5e..1a2a927 100644
+--- a/packages/lsp-core/src/lsp/fixtures/workspace-edit-server.mjs
++++ b/packages/lsp-core/src/lsp/fixtures/workspace-edit-server.mjs
+@@ -163,6 +163,29 @@ function handleRequest(message) {
+ 		sendResponse(message.id, null);
+ 		return;
+ 	}
++	record({ type: "clientRequest", method: message.method, id: message.id, params: message.params });
++	if (message.method === "textDocument/definition") {
++		setTimeout(() => {
++			if (scenario.definitionError) {
++				sendError(message.id, scenario.definitionError.code, scenario.definitionError.message);
++				return;
++			}
++			sendResponse(message.id, scenario.definitionResult ?? null);
++		}, Number(scenario.definitionDelayMs ?? 0));
++		return;
++	}
++	if (message.method === "workspace/executeCommand") {
++		setTimeout(() => {
++			if (scenario.executeCommandError) {
++				sendError(message.id, -32603, scenario.executeCommandError);
++				return;
++			}
++			const result = scenario.executeCommandResult ?? { success: true };
++			record({ type: "serverResponse", method: message.method, result });
++			sendResponse(message.id, result);
++		}, Number(scenario.executeCommandDelayMs ?? 0));
++		return;
++	}
+ 	sendResponse(message.id, null);
+ }
+ 
+diff --git a/packages/lsp-core/src/lsp/json-rpc-connection.ts b/packages/lsp-core/src/lsp/json-rpc-connection.ts
+index 64b5b73..4a4618e 100644
+--- a/packages/lsp-core/src/lsp/json-rpc-connection.ts
++++ b/packages/lsp-core/src/lsp/json-rpc-connection.ts
+@@ -355,6 +355,7 @@ function jsonRpcErrorToError(value: unknown): Error {
+ 	const error = new Error(message);
+ 	if (typeof value["code"] === "number") {
+ 		error.name = `JsonRpcError(${value["code"]})`;
++		Object.assign(error, { code: value["code"] });
+ 	}
+ 	return error;
+ }
+diff --git a/packages/lsp-core/src/lsp/manager.ts b/packages/lsp-core/src/lsp/manager.ts
+index 6b2e95a..b87b9c9 100644
+--- a/packages/lsp-core/src/lsp/manager.ts
++++ b/packages/lsp-core/src/lsp/manager.ts
+@@ -241,9 +241,10 @@ export class LspManager {
+ 		return client;
+ 	}
+ 
+-	releaseClient(root: string, serverId: string): void {
++	releaseClient(root: string, serverId: string, client?: LspClient): void {
+ 		const key = this.getKey(root, serverId);
+ 		const managed = this.clients.get(key);
++		if (client && managed?.client !== client) return;
+ 		if (managed && managed.refCount > 0) {
+ 			managed.refCount--;
+ 			managed.lastUsedAt = this.now();
+diff --git a/packages/lsp-core/src/lsp/workspace-document-state.ts b/packages/lsp-core/src/lsp/workspace-document-state.ts
+index 6e97282..0630983 100644
+--- a/packages/lsp-core/src/lsp/workspace-document-state.ts
++++ b/packages/lsp-core/src/lsp/workspace-document-state.ts
+@@ -77,6 +77,7 @@ export type PushDiagnosticsResolution =
+ export interface WorkspaceDocumentStateOptions {
+ 	readonly now?: () => number;
+ 	readonly versionlessPublishQuiescenceMs?: number;
++	readonly onDocumentRecreated?: () => Promise<void>;
+ }
+ 
+ function canonicalPath(filePath: string): string {
+@@ -102,29 +103,112 @@ export class WorkspaceDocumentState {
+ 	private readonly openDocuments = new Map<string, OpenDocumentState>();
+ 	private readonly openByUri = new Map<string, OpenDocumentState>();
+ 	private readonly openPromises = new Map<string, Promise<void>>();
++	private readonly removedPaths = new Set<string>();
++	private synchronizationTail: Promise<void> = Promise.resolve();
++	private synchronizationFailure?: { readonly error: unknown };
++	private readonly sendNotification: SendNotification;
+ 	private readonly now: () => number;
+ 	private readonly versionlessPublishQuiescenceMs: number;
+ 
+ 	constructor(
+-		private readonly sendNotification: SendNotification,
++		sendNotification: SendNotification,
+ 		private readonly clearDiagnostics: (uri: string) => void,
+-		options: WorkspaceDocumentStateOptions = {},
++		private readonly options: WorkspaceDocumentStateOptions = {},
+ 	) {
++		this.sendNotification = async (method, params) => {
++			try {
++				await sendNotification(method, params);
++			} catch (error) {
++				this.synchronizationFailure = { error };
++				throw error;
++			}
++		};
+ 		this.now = options.now ?? (() => Date.now());
+ 		this.versionlessPublishQuiescenceMs =
+ 			options.versionlessPublishQuiescenceMs ?? DEFAULT_VERSIONLESS_PUBLISH_QUIESCENCE_MS;
+ 	}
+ 
+-	async openFile(filePath: string): Promise<void> {
++	openFile(filePath: string): Promise<void> {
++		return this.enqueueSynchronization(() => this.openFileNow(filePath));
++	}
++
++	refreshOpenFiles(filePath?: string, signal?: AbortSignal): Promise<void> {
++		return this.enqueueSynchronization(async () => {
++			signal?.throwIfAborted();
++			for (const path of [...this.removedPaths]) {
++				signal?.throwIfAborted();
++				const text = this.readOpenDocumentText(path);
++				if (text !== undefined) {
++					await this.reopenDocument(path, text);
++				}
++			}
++			for (const state of [...this.openDocuments.values()]) {
++				signal?.throwIfAborted();
++				const text = this.readOpenDocumentText(state.path);
++				if (text === undefined) {
++					await this.closeDocument(state);
++					await this.sendNotification("workspace/didChangeWatchedFiles", {
++						changes: [{ uri: state.uri, type: 3 }],
++					});
++					this.removedPaths.add(state.path);
++					continue;
++				}
++				if (state.text !== text) await this.changeDocument(state, text);
++			}
++			signal?.throwIfAborted();
++			if (filePath !== undefined) await this.openFileNow(filePath);
++		});
++	}
++
++	private readOpenDocumentText(path: string): string | undefined {
++		if (canonicalPath(path) !== path) throw new Error(`Open document path changed identity: ${path}`);
++		try {
++			return readFileSync(path, "utf-8");
++		} catch (error) {
++			if (
++				error instanceof Error &&
++				"code" in error &&
++				(error.code === "ENOENT" || error.code === "ENOTDIR")
++			) return undefined;
++			throw error;
++		}
++	}
++
++	private async reopenDocument(path: string, text: string): Promise<void> {
++		await this.sendNotification("workspace/didChangeWatchedFiles", {
++			changes: [{ uri: pathToFileURL(path).href, type: 1 }],
++		});
++		await this.openDocumentSingleFlight(path, text);
++		try {
++			await this.options.onDocumentRecreated?.();
++		} catch (error) {
++			this.synchronizationFailure = { error };
++			throw error;
++		}
++		this.removedPaths.delete(path);
++	}
++
++	private enqueueSynchronization(operation: () => Promise<void>): Promise<void> {
++		const pending = this.synchronizationTail.then(() => {
++			if (this.synchronizationFailure) throw this.synchronizationFailure.error;
++			return operation();
++		});
++		// The caller receives the failure; a later request can retry after a disk repair.
++		this.synchronizationTail = pending.catch(() => undefined);
++		return pending;
++	}
++
++	private async openFileNow(filePath: string): Promise<void> {
+ 		const path = canonicalPath(filePath);
+ 		const existingOpen = this.openPromises.get(path);
+ 		if (existingOpen) {
+ 			await existingOpen;
+-			return this.openFile(path);
++			return this.openFileNow(path);
+ 		}
+ 
+ 		const text = readFileSync(path, "utf-8");
+ 		const existing = this.openDocuments.get(path);
++		if (this.removedPaths.has(path)) return this.reopenDocument(path, text);
+ 		if (!existing) return this.openDocumentSingleFlight(path, text);
+ 		if (existing.text === text) return;
+ 		await this.changeDocument(existing, text);
+@@ -265,7 +349,11 @@ export class WorkspaceDocumentState {
+ 		return null;
+ 	}
+ 
+-	async synchronize(delta: WorkspaceMutationDelta): Promise<void> {
++	synchronize(delta: WorkspaceMutationDelta): Promise<void> {
++		return this.enqueueSynchronization(() => this.synchronizeNow(delta));
++	}
++
++	private async synchronizeNow(delta: WorkspaceMutationDelta): Promise<void> {
+ 		const watched: WatchedFileEvent[] = [];
+ 		for (const mutation of delta.operations) await this.synchronizeMutation(mutation, watched);
+ 		for (let index = 0; index < watched.length; index += WATCHED_FILE_BATCH_SIZE) {
+diff --git a/packages/lsp-core/src/missing-dependency-result.ts b/packages/lsp-core/src/missing-dependency-result.ts
+index 0d89a3f..1ce2bac 100644
+--- a/packages/lsp-core/src/missing-dependency-result.ts
++++ b/packages/lsp-core/src/missing-dependency-result.ts
+@@ -30,6 +30,7 @@ export function missingDependencyResult<TDetails extends object>(
+ 	if (!message) return null;
+ 
+ 	return {
++		isError: true,
+ 		content: [{ type: "text", text: message }],
+ 		details: {
+ 			...details,
+diff --git a/packages/lsp-core/src/tools/navigation.ts b/packages/lsp-core/src/tools/navigation.ts
+index 354a438..7223c99 100644
+--- a/packages/lsp-core/src/tools/navigation.ts
++++ b/packages/lsp-core/src/tools/navigation.ts
+@@ -22,9 +22,12 @@ export async function executeLspGotoDefinition(
+ 				clientOptions(signal),
+ 			);
+ 		const locations = !result ? [] : Array.isArray(result) ? result : [result];
+-		const details: LspGotoDefinitionDetails = { filePath, line, character, locations };
+-		if (locations.length === 0) return text("No definition found", details);
+-		return text(locations.map(formatLocation).join("\n"), details);
++		const details: LspGotoDefinitionDetails = {
++			filePath, line, character, locations, analysisState: "unknown",
++			resultState: locations.length === 0 ? "empty" : "locations", absenceEstablished: false,
++		};
++		if (locations.length === 0) return text("No definition locations returned. Analysis readiness unknown; this does not establish absence.", details);
++		return text(["LSP navigation locations (may include aliases; analysis readiness unknown):", ...locations.map(formatLocation)].join("\n"), details);
+ 	} catch (error) {
+ 		const missingDependency = missingDependencyResult(error, {
+ 			filePath,
+@@ -64,9 +67,13 @@ export async function executeLspFindReferences(
+ 			references,
+ 			totalReferences: total,
+ 			truncated,
++			analysisState: "unknown",
++			resultState: total === 0 ? "empty" : "references",
++			absenceEstablished: false,
+ 		};
+-		if (total === 0) return text("No references found", details);
++		if (total === 0) return text("No references returned. Analysis readiness unknown; this does not establish absence.", details);
+ 		const output = [
++			"LSP references (analysis readiness and completeness not established):",
+ 			...(truncated ? [`Found ${total} references (showing first ${DEFAULT_MAX_REFERENCES}):`] : []),
+ 			...limited.map(formatLocation),
+ 		].join("\n");
+diff --git a/packages/lsp-core/src/tools/runtime.ts b/packages/lsp-core/src/tools/runtime.ts
+index 2fcd5f7..6a55d97 100644
+--- a/packages/lsp-core/src/tools/runtime.ts
++++ b/packages/lsp-core/src/tools/runtime.ts
+@@ -1,6 +1,8 @@
+ import { LSP_MCP_TOOLS } from "./definitions.js";
+ import { isRecord } from "./parameters.js";
+ import type { LspMcpTool, ToolExecutionResult } from "./types.js";
++import { LspConfigurationError } from "../lsp/errors.js";
++import { text } from "./result.js";
+ 
+ export async function executeLspTool(
+ 	name: string,
+@@ -9,7 +11,30 @@ export async function executeLspTool(
+ ): Promise<ToolExecutionResult> {
+ 	const tool = LSP_MCP_TOOLS.find((candidate) => matchesToolName(candidate, name));
+ 	if (!tool) throw new Error(`Unknown LSP tool: ${name}`);
+-	return tool.execute(params, signal);
++	try {
++		const result = await tool.execute(params, signal);
++		if (!result.isError) return result;
++		return {
++			...result,
++			details: { ...(isRecord(result.details) ? result.details : {}), analysisState: "unavailable", resultState: "error" },
++		};
++	} catch (error) {
++		if (error instanceof LspConfigurationError) {
++			return text(error.message, {
++				error: error.message, errorKind: error.kind, analysisState: "unavailable",
++				resultState: "error", retryable: true, retryMode: "explicit-next-call",
++				configurationScope: "root-manifests", configurationPaths: error.paths,
++			}, true);
++		}
++		if (error instanceof Error && "code" in error && error.code === -32801) {
++			return text(`Analysis unavailable: ${error.message}. Retry explicitly; no automatic retry was performed.`, {
++				error: error.message, errorKind: "content_modified", backendCode: error.code,
++				analysisState: "unavailable", resultState: "error", retryable: true,
++				retryMode: "explicit-next-call",
++			}, true);
++		}
++		throw error;
++	}
+ }
+ 
+ function matchesToolName(tool: LspMcpTool, name: string): boolean {
+diff --git a/packages/lsp-core/src/tools/status.ts b/packages/lsp-core/src/tools/status.ts
+index 3fc33f4..39f762a 100644
+--- a/packages/lsp-core/src/tools/status.ts
++++ b/packages/lsp-core/src/tools/status.ts
+@@ -5,7 +5,11 @@ import type { ToolExecutionResult } from "./types.js";
+ 
+ export async function executeLspStatus(): Promise<ToolExecutionResult> {
+ 	const servers = getAllServers();
+-	const snapshots = getLspManager().getSnapshot();
++	const snapshots = getLspManager().getSnapshot().map(snapshot => ({
++		...snapshot,
++		protocolState: !snapshot.alive ? "dead" : snapshot.isInitializing ? "initializing" : "initialized",
++		analysisState: "unknown",
++	}));
+ 	const installed = servers.filter((server) => server.installed && !server.disabled);
+ 	const configuredLines = servers.map((server) => {
+ 		const state = server.disabled ? "disabled" : server.installed ? "installed" : "missing";
+@@ -22,6 +26,7 @@ export async function executeLspStatus(): Promise<ToolExecutionResult> {
+ 		...configuredLines,
+ 		"",
+ 		`Active LSP clients: ${snapshots.length}`,
++		"Client state describes process/protocol lifecycle only. Analysis readiness is unknown.",
+ 		...activeLines,
+ 	];
+ 	return text(lines.join("\n"), { servers, snapshots });
+diff --git a/packages/lsp-core/src/tools/types.ts b/packages/lsp-core/src/tools/types.ts
+index 620e349..d4bfdf3 100644
+--- a/packages/lsp-core/src/tools/types.ts
++++ b/packages/lsp-core/src/tools/types.ts
+@@ -58,6 +58,9 @@ export interface LspGotoDefinitionDetails {
+ 	line: number;
+ 	character: number;
+ 	locations: Array<Location | LocationLink>;
++	analysisState?: "unknown";
++	resultState?: "locations" | "empty";
++	absenceEstablished?: false;
+ 	error?: string;
+ 	errorKind?: "missing_dependency";
+ }
+@@ -69,6 +72,9 @@ export interface LspFindReferencesDetails {
+ 	references: Location[];
+ 	totalReferences: number;
+ 	truncated: boolean;
++	analysisState?: "unknown";
++	resultState?: "references" | "empty";
++	absenceEstablished?: false;
+ 	error?: string;
+ 	errorKind?: "missing_dependency";
+ }
+diff --git a/packages/lsp-tools-mcp/test/manager.test.ts b/packages/lsp-tools-mcp/test/manager.test.ts
+index 4242e26..96f9c51 100644
+--- a/packages/lsp-tools-mcp/test/manager.test.ts
++++ b/packages/lsp-tools-mcp/test/manager.test.ts
+@@ -44,6 +44,23 @@ function findAddedListener(
+ }
+ 
+ describe("LspManager", () => {
++	it("does not release or invalidate a replacement client through an old lease", async () => {
++		const { manager } = setupManager();
++		const server = makeServer("typescript");
++		try {
++			const old = await manager.getClient("/root/a", server);
++			manager.invalidateClient("/root/a", server.id, old);
++			const replacement = await manager.getClient("/root/a", server);
++			manager.releaseClient("/root/a", server.id, old);
++			manager.invalidateClient("/root/a", server.id, old);
++			expect(manager.getSnapshot()[0]?.refCount).toBe(1);
++			manager.releaseClient("/root/a", server.id, replacement);
++			expect(manager.getSnapshot()[0]?.refCount).toBe(0);
++		} finally {
++			await manager.stopAll();
++		}
++	});
++
+ 	it("#given failed start #when later getClient #then failed client is stopped and a fresh client is built", async () => {
+ 		// given
+ 		let firstCall = true;
+diff --git a/packages/lsp-tools-mcp/test/tool-surface.test.ts b/packages/lsp-tools-mcp/test/tool-surface.test.ts
+index 341aa75..6fd8812 100644
+--- a/packages/lsp-tools-mcp/test/tool-surface.test.ts
++++ b/packages/lsp-tools-mcp/test/tool-surface.test.ts
+@@ -159,7 +159,7 @@ describe("LSP MCP tool surface", () => {
+ 		const listResponse = await handleLspMcpRequest({ jsonrpc: "2.0", id: 23, method: "tools/list" });
+ 
+ 		// then
+-		expect(callResponse?.result?.isError).toBe(false);
++		expect(callResponse?.result?.isError).toBe(true);
+ 		expect(callResponse?.result?.content?.[0]?.text).toContain("No LSP server configured for extension: .wat");
+ 		expect(listResponse?.result?.tools?.map((tool) => tool.name)).not.toContain("lsp_diagnostics");
+ 	});
+diff --git a/packages/lsp-tools-mcp/test/tools.test.ts b/packages/lsp-tools-mcp/test/tools.test.ts
+index b25f9f0..54ef148 100644
+--- a/packages/lsp-tools-mcp/test/tools.test.ts
++++ b/packages/lsp-tools-mcp/test/tools.test.ts
+@@ -54,6 +54,8 @@ describe("executeLspTool", () => {
+ 			errorKind: "missing_dependency",
+ 		});
+ 		expect(result.details).toHaveProperty("error", result.content[0]?.text);
++		expect(result.isError).toBe(true);
++		expect(result.details).toMatchObject({ analysisState: "unavailable", resultState: "error" });
+ 	});
+ 
+ 	it("#given missing language server #when find references runs #then returns the existing references error details", async () => {
+diff --git a/packages/lsp-core/src/lsp/client-configuration.integration.test.ts b/packages/lsp-core/src/lsp/client-configuration.integration.test.ts
+new file mode 100644
+index 0000000..30bc8cf
+--- /dev/null
++++ b/packages/lsp-core/src/lsp/client-configuration.integration.test.ts
+@@ -0,0 +1,66 @@
++import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "bun:test";
++import { createWorkspaceEditTestHarness, readEvents, waitForEventCount } from "./workspace-apply-edit-test-support.js";
++
++const harness = createWorkspaceEditTestHarness();
++afterEach(() => harness.cleanup());
++
++describe("configuration generation invalidation", () => {
++	for (const name of ["tsconfig.json", "go.mod", "Cargo.toml"]) {
++		it(`rejects navigation after creating ${name} and remains invalid after reverting`, async () => {
++			const context = await harness.makeClient({});
++			await context.client.definition(context.source, 1, 6);
++			const before = readEvents(context.events).length;
++			const config = join(context.workspace, name);
++			writeFileSync(config, "changed configuration\n");
++			await expect(context.client.definition(context.source, 1, 6)).rejects.toThrow("configuration");
++			rmSync(config);
++			await expect(context.client.references(context.source, 1, 6)).rejects.toThrow("configuration");
++			expect(readEvents(context.events).slice(before).some(event => event.type === "clientRequest")).toBe(false);
++		});
++	}
++
++	it("rejects all navigation surfaces and diagnostics before serving a changed configuration", async () => {
++		const context = await harness.makeClient({});
++		writeFileSync(join(context.workspace, "package.json"), "{}");
++		for (const request of [
++			() => context.client.references(context.source, 1, 6),
++			() => context.client.documentSymbols(context.source),
++			() => context.client.workspaceSymbols("before"),
++			() => context.client.prepareRename(context.source, 1, 6),
++			() => context.client.rename(context.source, 1, 6, "after"),
++			() => context.client.diagnostics(context.source),
++		]) await expect(request()).rejects.toThrow("configuration");
++		expect(readEvents(context.events).some(event => event.method === "textDocument/didOpen")).toBe(false);
++	});
++
++	it("discards concurrent in-flight responses if configuration changes", async () => {
++		const context = await harness.makeClient({ definitionDelayMs: 100 });
++		const pending = [
++			context.client.definition(context.source, 1, 6),
++			context.client.definition(context.source, 1, 6),
++		];
++		await waitForEventCount(context.events, event => event.method === "textDocument/definition", 2);
++		writeFileSync(join(context.workspace, "go.mod"), "module changed\n");
++		const results = await Promise.allSettled(pending);
++		expect(results.map(result => result.status)).toEqual(["rejected", "rejected"]);
++	});
++
++	it("fails closed on unreadable configuration paths and symbolic redirects", async () => {
++		const first = await harness.makeClient({});
++		mkdirSync(join(first.workspace, "Cargo.toml"));
++		await expect(first.client.definition(first.source, 1, 6)).rejects.toThrow("configuration");
++		const second = await harness.makeClient({});
++		symlinkSync(first.source, join(second.workspace, "tsconfig.json"));
++		await expect(second.client.definition(second.source, 1, 6)).rejects.toThrow("configuration");
++	});
++
++	it("does not invalidate another client's unchanged configuration", async () => {
++		const first = await harness.makeClient({});
++		const second = await harness.makeClient({});
++		writeFileSync(join(first.workspace, "go.mod"), "module changed\n");
++		await expect(first.client.definition(first.source, 1, 6)).rejects.toThrow("configuration");
++		expect(await second.client.definition(second.source, 1, 6)).toBeNull();
++	});
++});
+diff --git a/packages/lsp-core/src/lsp/client-document-sync.integration.test.ts b/packages/lsp-core/src/lsp/client-document-sync.integration.test.ts
+new file mode 100644
+index 0000000..5214034
+--- /dev/null
++++ b/packages/lsp-core/src/lsp/client-document-sync.integration.test.ts
+@@ -0,0 +1,175 @@
++import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
++import { pathToFileURL } from "node:url";
++import { afterEach, describe, expect, it } from "bun:test";
++
++import {
++	createWorkspaceEditTestHarness,
++	readEvents,
++	type WorkspaceEditTestContext,
++} from "./workspace-apply-edit-test-support.js";
++
++const harness = createWorkspaceEditTestHarness();
++afterEach(() => harness.cleanup());
++
++const queries: Array<[string, (context: WorkspaceEditTestContext, signal?: AbortSignal) => Promise<unknown>]> = [
++	["textDocument/definition", ({ client, source }, signal) => client.definition(source, 1, 6, signal)],
++	["textDocument/references", ({ client, source }, signal) => client.references(source, 1, 6, true, signal)],
++	["textDocument/documentSymbol", ({ client, source }, signal) => client.documentSymbols(source, signal)],
++	["workspace/symbol", ({ client }, signal) => client.workspaceSymbols("before", signal)],
++	["textDocument/prepareRename", ({ client, source }, signal) => client.prepareRename(source, 1, 6, signal)],
++	["textDocument/rename", ({ client, source }, signal) => client.rename(source, 1, 6, "after", signal)],
++];
++
++describe("LspClient external dependency synchronization", () => {
++	const typescriptCapabilities = {
++		executeCommandProvider: { commands: ["typescript.tsserverRequest"] },
++	};
++
++	it("#given a recreated dependency and TypeScript capability #when concurrent navigation runs #then awaits one successful reload before requests", async () => {
++		const context = await harness.makeClient({
++			capabilities: typescriptCapabilities,
++			executeCommandDelayMs: 25,
++		});
++		await context.client.openFile(context.closed);
++		writeFileSync(context.closed, "const edited = 2;\n");
++		await context.client.definition(context.source, 1, 6);
++		expect(readEvents(context.events).some((event) => event.method === "workspace/executeCommand")).toBe(false);
++		rmSync(context.closed);
++		await context.client.definition(context.source, 1, 6);
++		const start = readEvents(context.events).length;
++		writeFileSync(context.closed, "const restored = 3;\n");
++
++		await Promise.all([
++			context.client.definition(context.source, 1, 6),
++			context.client.references(context.source, 1, 6),
++		]);
++
++		const events = readEvents(context.events).slice(start);
++		const reload = events.findIndex((event) => event.method === "workspace/executeCommand" && event.type === "clientRequest");
++		const acknowledged = events.findIndex((event) => event.method === "workspace/executeCommand" && event.type === "serverResponse");
++		expect(reload).toBeGreaterThan(events.findIndex((event) => event.method === "textDocument/didOpen"));
++		expect(reload).toBeGreaterThanOrEqual(0);
++		expect(events[reload]?.params).toEqual({
++			command: "typescript.tsserverRequest",
++			arguments: ["reloadProjects", {}, { expectsResult: true, lowPriority: false }],
++		});
++		expect(acknowledged).toBeGreaterThan(reload);
++		for (const method of ["textDocument/definition", "textDocument/references"]) {
++			expect(events.findIndex((event) => event.method === method)).toBeGreaterThan(acknowledged);
++		}
++		expect(events.filter((event) => event.method === "workspace/executeCommand" && event.type === "clientRequest")).toHaveLength(1);
++	});
++
++	it("#given a server without the TypeScript command #when a dependency is recreated #then uses ordinary LSP synchronization", async () => {
++		const context = await harness.makeClient({});
++		await context.client.openFile(context.closed);
++		rmSync(context.closed);
++		await context.client.definition(context.source, 1, 6);
++		writeFileSync(context.closed, "const restored = 3;\n");
++		await context.client.definition(context.source, 1, 6);
++		expect(context.client.getOpenDocumentVersion(context.closed)).toBe(1);
++		expect(readEvents(context.events).some((event) => event.method === "workspace/executeCommand")).toBe(false);
++	});
++
++	for (const failure of [
++		{ executeCommandError: "reload failed" },
++		{ executeCommandResult: { success: false } },
++		{ executeCommandResult: {} },
++	]) {
++		it(`#given recreation invalidation failure ${JSON.stringify(failure)} #when navigating again #then fails closed`, async () => {
++			const context = await harness.makeClient({ capabilities: typescriptCapabilities, ...failure });
++			await context.client.openFile(context.closed);
++			rmSync(context.closed);
++			await context.client.definition(context.source, 1, 6);
++			const start = readEvents(context.events).length;
++			writeFileSync(context.closed, "const restored = 3;\n");
++			await expect(context.client.definition(context.source, 1, 6)).rejects.toThrow();
++			await expect(context.client.references(context.source, 1, 6)).rejects.toThrow();
++			expect(readEvents(context.events).slice(start).some((event) =>
++				event.method === "textDocument/definition" || event.method === "textDocument/references")).toBe(false);
++		});
++	}
++
++	for (const [method, query] of queries) {
++		it(`#given an opened dependency changed on disk #when ${method} queries another file #then sends its current text first`, async () => {
++			const context = await harness.makeClient({});
++			await context.client.openFile(context.closed);
++			const text = "\n\nconst updated = 2;\n";
++			writeFileSync(context.closed, text);
++
++			await query(context);
++
++			const events = readEvents(context.events);
++			const changed = events.findIndex((event) => event.method === "textDocument/didChange");
++			const requested = events.findIndex((event) => event.method === method);
++			expect(changed).toBeGreaterThanOrEqual(0);
++			expect(requested).toBeGreaterThan(changed);
++			expect(events[changed]?.params).toEqual({
++				textDocument: { uri: pathToFileURL(context.closed).href, version: 2 },
++				contentChanges: [{ text }],
++			});
++			await query(context);
++			expect(readEvents(context.events).filter((event) => event.method === "textDocument/didChange")).toHaveLength(1);
++		});
++	}
++
++	for (const removedBy of ["delete", "rename"] as const) {
++		it(`#given an opened dependency externally ${removedBy}d #when navigating #then closes and reports the removed path before requesting`, async () => {
++			const context = await harness.makeClient({});
++			await context.client.openFile(context.closed);
++			if (removedBy === "delete") rmSync(context.closed);
++			else renameSync(context.closed, context.destination);
++
++			await context.client.definition(context.source, 1, 6);
++
++			const events = readEvents(context.events);
++			const closed = events.findIndex((event) => event.method === "textDocument/didClose");
++			const watched = events.findIndex((event) => event.method === "workspace/didChangeWatchedFiles");
++			const requested = events.findIndex((event) => event.method === "textDocument/definition");
++			expect(closed).toBeGreaterThanOrEqual(0);
++			expect(watched).toBeGreaterThan(closed);
++			expect(requested).toBeGreaterThan(watched);
++			expect(events[watched]?.params).toEqual({ changes: [{ uri: pathToFileURL(context.closed).href, type: 3 }] });
++			expect(context.client.getOpenDocumentVersion(context.closed)).toBeUndefined();
++		});
++	}
++
++	it("#given a dependency replaced by a directory #when navigating #then fails before requesting and recovers after repair", async () => {
++		const context = await harness.makeClient({});
++		await context.client.openFile(context.closed);
++		rmSync(context.closed);
++		mkdirSync(context.closed);
++
++		await expect(context.client.definition(context.source, 1, 6)).rejects.toThrow();
++		expect(readEvents(context.events).some((event) => event.method === "textDocument/definition")).toBe(false);
++
++		rmSync(context.closed, { recursive: true });
++		writeFileSync(context.closed, "const repaired = 2;\n");
++		await context.client.definition(context.source, 1, 6);
++		expect(context.client.getOpenDocumentVersion(context.closed)).toBe(2);
++	});
++
++	it("#given two clients with opened dependencies #when querying one #then refreshes only that client's state", async () => {
++		const first = await harness.makeClient({});
++		const second = await harness.makeClient({});
++		await first.client.openFile(first.closed);
++		await second.client.openFile(second.closed);
++		writeFileSync(first.closed, "const first = 2;\n");
++		writeFileSync(second.closed, "const second = 2;\n");
++
++		await first.client.definition(first.source, 1, 6);
++
++		expect(first.client.getOpenDocumentVersion(first.closed)).toBe(2);
++		expect(second.client.getOpenDocumentVersion(second.closed)).toBe(1);
++		await second.client.definition(second.source, 1, 6);
++		expect(second.client.getOpenDocumentVersion(second.closed)).toBe(2);
++	});
++
++	it("#given cancelled navigation #when dependencies changed #then sends no changes or semantic request", async () => {
++		const context = await harness.makeClient({});
++		await context.client.openFile(context.closed);
++		writeFileSync(context.closed, "const changed = 2;\n");
++		for (const [, query] of queries) await expect(query(context, AbortSignal.abort())).rejects.toThrow();
++		expect(context.client.getOpenDocumentVersion(context.closed)).toBe(1);
++	});
++});
+diff --git a/packages/lsp-core/src/lsp/workspace-configuration-state.test.ts b/packages/lsp-core/src/lsp/workspace-configuration-state.test.ts
+new file mode 100644
+index 0000000..4132839
+--- /dev/null
++++ b/packages/lsp-core/src/lsp/workspace-configuration-state.test.ts
+@@ -0,0 +1,36 @@
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, expect, it } from "bun:test";
++import { WorkspaceConfigurationState } from "./workspace-configuration-state.js";
++
++const roots: string[] = [];
++afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
++function root(): string {
++	const value = mkdtempSync(join(tmpdir(), "lsp-config-state-"));
++	roots.push(value);
++	return value;
++}
++
++for (const operation of ["edit", "delete"] as const) {
++	it(`invalidates a configuration already present at startup after ${operation}`, () => {
++		const workspace = root();
++		const path = join(workspace, "go.mod");
++		writeFileSync(path, "module a\n");
++		const state = new WorkspaceConfigurationState(workspace);
++		state.assertCurrent();
++		if (operation === "edit") writeFileSync(path, "module b\n");
++		else rmSync(path);
++		expect(() => state.assertCurrent()).toThrow("configuration changed");
++	});
++}
++
++it("tracks root Cargo settings and ignores ordinary source edits", () => {
++	const workspace = root();
++	const state = new WorkspaceConfigurationState(workspace);
++	writeFileSync(join(workspace, "source.rs"), "changed source");
++	state.assertCurrent();
++	mkdirSync(join(workspace, ".cargo"));
++	writeFileSync(join(workspace, ".cargo/config.toml"), "[build]\ntarget = 'changed'\n");
++	expect(() => state.assertCurrent()).toThrow("configuration changed");
++});
+diff --git a/packages/lsp-core/src/lsp/workspace-configuration-state.ts b/packages/lsp-core/src/lsp/workspace-configuration-state.ts
+new file mode 100644
+index 0000000..1b0baca
+--- /dev/null
++++ b/packages/lsp-core/src/lsp/workspace-configuration-state.ts
+@@ -0,0 +1,59 @@
++import { createHash } from "node:crypto";
++import { lstatSync, readFileSync, realpathSync } from "node:fs";
++import { join } from "node:path";
++import { LspConfigurationError } from "./errors.js";
++import { canonicalizeExistingOrNearestAncestor } from "../request-context.js";
++
++// Deliberately bounded: this is not discovery of extended configs or dependencies.
++export const ROOT_CONFIGURATION_FILES = [
++	"tsconfig.json", "jsconfig.json", "package.json", "package-lock.json",
++	"pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock",
++	"go.mod", "go.sum", "go.work", "go.work.sum",
++	"Cargo.toml", "Cargo.lock", ".cargo/config", ".cargo/config.toml",
++] as const;
++
++export class WorkspaceConfigurationState {
++	private readonly root: string;
++	private readonly initial: ReadonlyMap<string, string | null>;
++	private failure?: LspConfigurationError;
++
++	constructor(root: string) {
++		this.root = canonicalizeExistingOrNearestAncestor(root);
++		this.initial = this.snapshot();
++	}
++
++	assertCurrent(): void {
++		if (this.failure) throw this.failure;
++		try {
++			const current = this.snapshot();
++			const changed = ROOT_CONFIGURATION_FILES.filter(path => current.get(path) !== this.initial.get(path));
++			if (changed.length > 0) throw new LspConfigurationError("configuration_changed", [...changed]);
++		} catch (error) {
++			if (!(error instanceof LspConfigurationError)) throw error;
++			this.failure = error;
++			throw error;
++		}
++	}
++
++	private snapshot(): ReadonlyMap<string, string | null> {
++		const result = new Map<string, string | null>();
++		for (const relative of ROOT_CONFIGURATION_FILES) {
++			const path = join(this.root, relative);
++			try {
++				const stat = lstatSync(path);
++				if (!stat.isFile() || realpathSync(path) !== path) {
++					throw new Error("not a regular, unredirected configuration file");
++				}
++				const content = createHash("sha256").update(readFileSync(path)).digest("hex");
++				result.set(relative, `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${content}`);
++			} catch (error) {
++				if (error instanceof Error && "code" in error && error.code === "ENOENT") {
++					result.set(relative, null);
++					continue;
++				}
++				throw new LspConfigurationError("configuration_unavailable", [relative]);
++			}
++		}
++		return result;
++	}
++}
+diff --git a/packages/lsp-core/src/lsp/workspace-document-refresh.test.ts b/packages/lsp-core/src/lsp/workspace-document-refresh.test.ts
+new file mode 100644
+index 0000000..7a0631a
+--- /dev/null
++++ b/packages/lsp-core/src/lsp/workspace-document-refresh.test.ts
+@@ -0,0 +1,113 @@
++import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "bun:test";
++
++import { WorkspaceDocumentState } from "./workspace-document-state.js";
++
++const directories: string[] = [];
++afterEach(() => {
++	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
++});
++
++function fixture() {
++	const directory = mkdtempSync(join(tmpdir(), "lsp-refresh-"));
++	directories.push(directory);
++	const dependency = join(directory, "dependency.ts");
++	writeFileSync(dependency, "export const value = 1;\n");
++	return dependency;
++}
++
++describe("WorkspaceDocumentState refresh ordering", () => {
++	it("#given a failed notification after a local state update #when another refresh arrives #then fails closed instead of treating the overlay as synchronized", async () => {
++		const dependency = fixture();
++		const documents = new WorkspaceDocumentState(async (method) => {
++			if (method === "textDocument/didSave") throw new Error("transport failed");
++		}, () => {});
++		await documents.openFile(dependency);
++		writeFileSync(dependency, "export const value = 2;\n");
++
++		await expect(documents.refreshOpenFiles()).rejects.toThrow("transport failed");
++		await expect(documents.refreshOpenFiles()).rejects.toThrow("transport failed");
++	});
++
++	it("#given an opened path replaced by a symlink into another workspace #when refreshing #then refuses to send the redirected contents", async () => {
++		const dependency = fixture();
++		const other = fixture();
++		const events: string[] = [];
++		const documents = new WorkspaceDocumentState(async (method) => { events.push(method); }, () => {});
++		await documents.openFile(dependency);
++		rmSync(dependency);
++		symlinkSync(other, dependency);
++
++		await expect(documents.refreshOpenFiles()).rejects.toThrow("changed identity");
++
++		expect(events).toEqual(["textDocument/didOpen"]);
++	});
++
++	it("#given a blocked change notification #when a second refresh arrives #then neither completes until change and save are delivered", async () => {
++		const dependency = fixture();
++		const entered = Promise.withResolvers<void>();
++		const release = Promise.withResolvers<void>();
++		const events: string[] = [];
++		const documents = new WorkspaceDocumentState(async (method) => {
++			if (method === "textDocument/didChange") {
++				entered.resolve();
++				await release.promise;
++			}
++			events.push(method);
++		}, () => {});
++		await documents.openFile(dependency);
++		writeFileSync(dependency, "export const value = 2;\n");
++
++		const first = documents.refreshOpenFiles().then(() => events.push("first"));
++		await entered.promise;
++		const second = documents.refreshOpenFiles().then(() => events.push("second"));
++		await Promise.resolve();
++		expect(events).toEqual(["textDocument/didOpen"]);
++		release.resolve();
++		await Promise.all([first, second]);
++
++		expect(events).toEqual(["textDocument/didOpen", "textDocument/didChange", "textDocument/didSave", "first", "second"]);
++		expect(documents.getVersion(dependency)).toBe(2);
++	});
++
++	it("#given an in-flight open #when refresh follows an external edit #then updates the opened overlay before finishing", async () => {
++		const dependency = fixture();
++		const entered = Promise.withResolvers<void>();
++		const release = Promise.withResolvers<void>();
++		const methods: string[] = [];
++		const documents = new WorkspaceDocumentState(async (method) => {
++			if (method === "textDocument/didOpen") {
++				entered.resolve();
++				await release.promise;
++			}
++			methods.push(method);
++		}, () => {});
++		const open = documents.openFile(dependency);
++		await entered.promise;
++		writeFileSync(dependency, "export const value = 2;\n");
++
++		const refresh = documents.refreshOpenFiles();
++		release.resolve();
++		await Promise.all([open, refresh]);
++
++		expect(methods).toEqual(["textDocument/didOpen", "textDocument/didChange", "textDocument/didSave"]);
++		expect(documents.getVersion(dependency)).toBe(2);
++	});
++
++	it("#given a removed dependency #when it is recreated and queried #then opens new contents without keeping the deleted overlay", async () => {
++		const dependency = fixture();
++		const events: string[] = [];
++		const documents = new WorkspaceDocumentState(async (method) => { events.push(method); }, () => {});
++		await documents.openFile(dependency);
++		rmSync(dependency);
++		await documents.refreshOpenFiles();
++		writeFileSync(dependency, "export const restored = 3;\n");
++
++		await documents.refreshOpenFiles();
++
++		expect(events).toEqual(["textDocument/didOpen", "textDocument/didClose", "workspace/didChangeWatchedFiles", "workspace/didChangeWatchedFiles", "textDocument/didOpen"]);
++		expect(documents.getVersion(dependency)).toBe(1);
++	});
++});
+diff --git a/packages/lsp-core/src/tools/navigation-readiness.test.ts b/packages/lsp-core/src/tools/navigation-readiness.test.ts
+new file mode 100644
+index 0000000..a760cbd
+--- /dev/null
++++ b/packages/lsp-core/src/tools/navigation-readiness.test.ts
+@@ -0,0 +1,51 @@
++import { writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterEach, expect, it, spyOn } from "bun:test";
++import { createStandaloneMcpRequestContext, runWithRequestContext } from "../request-context.js";
++import { getLspManager } from "../lsp/manager.js";
++import { createWorkspaceEditTestHarness } from "../lsp/workspace-apply-edit-test-support.js";
++import { executeLspTool } from "./runtime.js";
++
++const harness = createWorkspaceEditTestHarness();
++const spies: Array<{ mockRestore(): void }> = [];
++afterEach(async () => {
++	for (const spy of spies.splice(0)) spy.mockRestore();
++	await harness.cleanup();
++});
++
++async function query(scenario: Record<string, unknown>, tool = "goto_definition") {
++	const context = await harness.makeClient(scenario);
++	const config = join(context.workspace, "lsp-user.json");
++	writeFileSync(config, JSON.stringify({ lsp: { fixture: { command: context.client.command(), extensions: [".ts"] } } }));
++	spies.push(spyOn(getLspManager(), "getClient").mockResolvedValue(context.client));
++	return runWithRequestContext(createStandaloneMcpRequestContext({
++		cwd: context.workspace,
++		env: { ...process.env, LSP_TOOLS_MCP_USER_CONFIG: config },
++	}), () => executeLspTool(tool, { filePath: context.source, line: 1, character: 6 }));
++}
++
++it("reports empty definitions as unresolved without asserting absence", async () => {
++	const result = await query({});
++	expect(result.details).toMatchObject({ locations: [], analysisState: "unknown", resultState: "empty", absenceEstablished: false });
++	expect(result.content[0]?.text).toContain("does not establish absence");
++});
++
++it("preserves alias-like locations without claiming implementation readiness", async () => {
++	const result = await query({ definitionResult: {
++		uri: "file:///placeholder",
++		range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
++	} });
++	expect(result.details).toMatchObject({ analysisState: "unknown", resultState: "locations" });
++	expect(result.content[0]?.text).toContain("may include aliases");
++});
++
++it("reports empty references without promising complete absence", async () => {
++	const result = await query({}, "find_references");
++	expect(result.details).toMatchObject({ references: [], analysisState: "unknown", resultState: "empty", absenceEstablished: false });
++});
++
++it("surfaces ContentModified as an unavailable, explicitly retryable result", async () => {
++	const result = await query({ definitionError: { code: -32801, message: "content modified" } });
++	expect(result.isError).toBe(true);
++	expect(result.details).toMatchObject({ analysisState: "unavailable", errorKind: "content_modified", retryable: true });
++});

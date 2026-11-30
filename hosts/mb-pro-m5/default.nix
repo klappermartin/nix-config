@@ -2,6 +2,7 @@
   imports = [
     ../../darwin
     ../../modules/darwin/homebrew/company.nix
+    ../../modules/darwin/homebrew/inventory/gaming.nix
   ];
 
   # M5 uses the same architecture and shared configuration as the M2.

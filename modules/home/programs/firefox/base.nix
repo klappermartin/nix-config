@@ -5,6 +5,12 @@
 {
   programs.firefox = {
     enable = true;
+    # macOS: the shell launcher can make TCC attribute Firefox permissions to bash.
+    # Track https://github.com/NixOS/nixpkgs/issues/404782 and
+    # https://github.com/NixOS/nixpkgs/pull/404775 (closed without merging).
+    # The binary-wrapper proposal was tested for screen sharing, not our TCC freeze;
+    # native-messaging compatibility remains a concern (--run support):
+    # https://github.com/NixOS/nixpkgs/issues/404784
     package = pkgs.firefox-devedition;
     languagePacks = [
       "en-US"

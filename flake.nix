@@ -2,18 +2,20 @@
   description = "5head config";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "github:nixos/nixpkgs/release-26.11";
     nixpkgs-stable-2511.url = "github:NixOS/nixpkgs/release-25.11";
     # Keep Goose on the build fix merged after our main nixpkgs pin.
     nixpkgs-goose.url = "github:NixOS/nixpkgs/2f16d1a4f7d0a86325669e8fe77b72c1ef2aac44";
 
     darwin = {
-      url = "github:nix-darwin/nix-darwin/master";
+      # Pin 26.11 until the nix-darwin-26.11 branch is available.
+      url = "github:nix-darwin/nix-darwin/594c680c429be020d7130cc2b17d43c4760d17c7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager";
+      # Pin 26.11 until the release-26.11 branch is available.
+      url = "github:nix-community/home-manager/5f5abf5eb8de62d954232f3797b5bf4505656b91";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

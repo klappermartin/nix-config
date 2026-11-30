@@ -39,6 +39,7 @@ in
         nativeBuildInputs = with pkgs; [
           bash
           gnugrep
+          jq
         ];
       }
       ''

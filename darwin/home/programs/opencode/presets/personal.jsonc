@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "commands": {
+    "review-ui": {
+      "description": "Run the personal UI review on the supplied scope",
+      "template": "Use the visual-qa skill now. Delegate the evidence review to visual-reviewer and functional-reviewer and report NOT VERIFIED for missing evidence. Scope: $ARGUMENTS"
+    }
+  },
+  "policies": [
+    { "action": "skill.use", "resource": "ui-screenshot-review", "effect": "deny" }
+  ],
+  "instructions": ["~/.config/opencode/presets/delegation.md", "~/.config/opencode/presets/personal.md"]
+}

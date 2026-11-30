@@ -18,7 +18,7 @@ Original archive: <https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-
 | `skills/git-master/` | `packages/shared-skills/skills/git-master/` | upstream Sustainable Use License, retained as `LICENSE.upstream.md` |
 | `skills/lsp-setup/` | `packages/shared-skills/skills/lsp-setup/` | upstream Sustainable Use License, retained as `LICENSE.upstream.md` |
 | `skills/remove-ai-slops/` | `packages/shared-skills/skills/remove-ai-slops/` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
-| `skills/security-review/` | local single-session adaptation of upstream `security-review` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
+| `skills/security-review/` | local adaptation of upstream `security-review` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
 | `skills/visual-qa/` | `packages/shared-skills/skills/visual-qa/` | upstream Sustainable Use License, retained as `LICENSE.upstream.md` |
 
 The LSP file is an unmodified, self-contained ESM bundle, renamed `.mjs` so Node
@@ -31,11 +31,15 @@ the AST skill also has an independent upstream at
 
 Local modifications: the LSP skill uses the installed MCP server for verification
 instead of requiring monorepo source, and its discovery paths match this
-configuration. The Git and visual QA instructions use available native tools
-rather than plugin-specific agents or missing monorepo capture scripts. The data
-scientist and remove-ai-slops skills are amended for devenv-first execution; the
-security review is a bounded single-session adaptation rather than upstream's
-Team Mode workflow.
+configuration. The Git instructions use available native tools. The data
+scientist and remove-ai-slops skills are amended for devenv-first execution.
+
+The personal `visual-qa` workflow retains the bundled comparison tools and
+uses `visual-reviewer` and `functional-reviewer` for the initial review, with
+at most two targeted re-review rounds. The work preset's lighter screenshot
+workflow lives in `../skills/ui-screenshot-review/`. The security review
+replaces upstream Team Mode with one independent `security-reviewer` doing
+defensive static analysis of supplied source evidence.
 
 For updates, review the standalone upstream or a new utility snapshot, retain
 licenses, and update this provenance record. Do not reintroduce a plugin installer

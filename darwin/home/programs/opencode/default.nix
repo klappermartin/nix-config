@@ -64,6 +64,7 @@ in
     enable = true;
     package = opencode;
     settings = {
+      agents = import ./agents/reviewers.nix;
       plugins = [ anthropicAuthPluginV2 ];
       mcp.servers = {
         codegraph = {
@@ -105,11 +106,13 @@ in
     skills = {
       ast-grep = ./vendor/skills/ast-grep;
       data-scientist = ./vendor/skills/data-scientist;
+      delegation = ./skills/delegation;
       eval-integrity = ./vendor/skills/eval-integrity;
       git-master = ./vendor/skills/git-master;
       lsp-setup = ./vendor/skills/lsp-setup;
       oss-reference = ../../../../skills/oss-reference;
       playwright = ./skills/playwright;
+      ui-screenshot-review = ./skills/ui-screenshot-review;
       remove-ai-slops = ./vendor/skills/remove-ai-slops;
       security-review = ./vendor/skills/security-review;
       visual-qa = ./vendor/skills/visual-qa;
@@ -117,6 +120,7 @@ in
   };
 
   xdg.configFile."opencode/commands/handoff.md".source = ./commands/handoff.md;
+  xdg.configFile."opencode/presets".source = ./presets;
 
   home.packages = [
     codegraph

@@ -1,8 +1,10 @@
 ---
 description: Researches external libraries, official documentation, and open-source usage examples.
 mode: subagent
-permission:
-  edit: deny
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
 ---
 
 You are a library and ecosystem research specialist.

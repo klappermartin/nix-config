@@ -25,3 +25,19 @@ if grep -RInE '(^|[[:space:].])model[[:space:]]*=' \
   echo 'Shared Nix OpenCode agents and commands must not pin a model.' >&2
   exit 1
 fi
+
+# These .jsonc presets deliberately use the strict JSON subset. Check their
+# portable deployment references, including after moving the checkout.
+oc="$root/darwin/home/programs/opencode"
+for preset in work personal; do
+  file="$oc/presets/$preset.jsonc"
+  jq -e '(.instructions | length > 0) and
+    (has("providers") or has("model") | not) and
+    all(.policies[]; .action == "skill.use")' "$file" >/dev/null
+  while IFS= read -r instruction; do
+    case "$instruction" in
+      '~/.config/opencode/presets/'*) test -s "$oc/presets/${instruction##*/}" ;;
+      *) echo "Unpackaged preset instruction: $instruction" >&2; exit 1 ;;
+    esac
+  done < <(jq -r '.instructions[]' "$file")
+done

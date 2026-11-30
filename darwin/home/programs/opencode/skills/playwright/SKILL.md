@@ -34,4 +34,4 @@ If the project has no Playwright setup and a quick script is enough, create a te
 - Do not leave dev servers, browser processes, or temporary test artifacts running.
 - Do not log secrets, cookies, auth headers, or private page data.
 - If authentication is required, ask before using or changing any real account state.
-- For visual fidelity or screenshot diff work, pair this with the `visual-qa` skill.
+- Supply evidence to the QA workflow selected by the preset or user. Browser automation alone does not select a review workflow or dispatch reviewers.

@@ -54,7 +54,8 @@
         PI_RESOURCE_MAP = pkgs.writeText "pi-resources.json" (
           builtins.toJSON {
             inherit skills;
-            handoff = "${home.home.file."${home.programs.pi-coding-agent.configDir}/prompts/handoff.md".source}";
+            handoff = "${home.home.file."${home.programs.pi-coding-agent.configDir}/prompts/handoff.md".source
+            }";
           }
         );
       }

@@ -24,8 +24,10 @@ retain the generation indefinitely.
 | Model preference/explicit override | Workflow extension | PASS: explicit denied and unavailable models do not launch; variant syntax rejected |
 | Background children and continuation | Workflow extension | PASS: notification after close, in-flight follow-up, preserved transcript/model, excluded/denied continuation rejected |
 | Turn limits | Child runtime | PASS: one-turn limit yields one child model request |
+| Read-only planning | Workflow extension + native CLI dispatch | PASS via RPC: user shell, model write/shell, direct/codemode/deferred MCP denied; inspection and exit recovery succeed |
+| Local model tool use | Generated Ollama catalog + scoped format reminder | PASS: Qwen 14B and Qwen3-Coder 30B native file reads in coordinators and read-only children; stock-prompt failure documented below |
 | Work/personal UI workflows | Extension + preset assets | Catalog filtering and excluded invocation PASS; real rendered reviews NOT VERIFIED |
-| Reload, resume, worktrees and isolation | Pi runtime + workflow resolver | Resolver location isolation and SDK reload/resume PASS; concurrent external Git-worktree sessions pending |
+| Reload, resume, worktrees and isolation | Pi runtime + workflow resolver | PASS: SDK reload/resume and separate concurrent CLI processes in external Git worktrees |
 
 ## Compatibility spike
 
@@ -87,6 +89,34 @@ Nix checks:
 The LSP bundle and patch are byte-preserving moves. Reproduction instructions,
 source pins and license remain under `darwin/home/programs/ai-tools/vendor/`.
 
+### Follow-up verification
+
+After `af70001`, `nix flake check --no-write-lock-file` (including builds, not just
+evaluation) and both explicit host builds passed. The compatibility, five-reviewer
+workflow (90 requests), and real LSP suites all passed again. Formatting verification
+found one long interpolation in `checks.nix`; it now matches `nixfmt`.
+The expanded CLI suite and 90-request workflow suite also passed against the
+Qwen-compatible workflow package
+`/nix/store/7cmmcix8fkisv7npslshahi1p51z2jva-pi-workstation-workflows-1.0.0`.
+Both complete host builds passed with that package:
+
+- Personal `mb-pro`: `/nix/store/l5hx84prb9pg8li387rnnfh3b5k1hrjl-darwin-system-26.11.594c680`
+- Company `mb-pro-m5`: `/nix/store/svi8v3y9r1sfhhk7sxk4qvrwfnkydp7l-darwin-system-26.11.594c680`
+
+`tests/pi-cli.mjs` adds actual separate Pi CLI processes driven through native RPC:
+
+- Two concurrent processes in external Git worktrees resolve their physical
+  ancestors' different roles/workflows, not the original repository's declaration.
+- Session files remain distinct; changing work's provider policy denies its next
+  request while the concurrently live personal process succeeds.
+- `/plan` blocks user shell, model write/shell, direct MCP and both codemode/
+  deferred MCP paths. Read succeeds, sentinels remain intact, and all mutation
+  paths succeed after `/plan` exits.
+- A project MCP opt-in works in its trusted worktree and is unavailable to an
+  unrelated worktree or an untrusted process in the same worktree.
+
+These exercise CLI/RPC command dispatch, not the terminal editor/rendering.
+
 ### Live loopback fixtures
 
 ```sh
@@ -97,6 +127,7 @@ export PI_WORKFLOWS_PATH="$workflows"
 node tests/pi-compatibility.mjs
 node tests/pi-workflows.mjs
 node tests/pi-lsp.mjs
+node tests/pi-cli.mjs
 ```
 
 For the complete five-reviewer test, additionally set `PI_ROLES_PATH` to the
@@ -144,21 +175,74 @@ Connections were checked with Pi's actual `mcp list --json` in scratch projects.
 
 | Server | Result |
 | --- | --- |
-| Codegraph | Connected; `codegraph_explore` discovered |
-| Codebase Memory | Connected; 17 tools discovered with the account's normal cache |
-| Context7 | Connected; both documentation tools discovered |
-| grep.app | Connected; `searchGitHub` discovered |
-| Exa | Connected; configured `web_search_exa` discovered |
+| Codegraph | PASS: actual `loadSnapshot` source/callers returned through Pi codemode |
+| Codebase Memory | PASS: disposable TypeScript fixture indexed, symbol found, test index deleted |
+| Context7 | PASS: Nix documentation library resolved through Pi |
+| grep.app | PASS: Home Manager `builtins.toJSON` examples returned through Pi |
+| Exa | PASS: official Nix string-interpolation reference found through Pi |
 | LSP | Useful diagnostics/navigation operations passed as above |
 | Linear | `needs-auth`; requires Pi OAuth sign-in on the personal host |
 | Figma | `fetch failed`; local `127.0.0.1:3845` endpoint unavailable |
-| Firefox / MCP-NixOS | Packaged for project opt-in; live operations pending |
+| MCP-NixOS | PASS: actual Home Manager `pi-coding-agent.mutableSettings` option returned |
+| Firefox | Packaged for project opt-in; live operation pending |
 
 An initial Codebase Memory check with a temporary HOME was correctly rejected
 because the running account daemon used another cache directory. Retesting with
 the ordinary account cache connected successfully. Existing daemon sessions were
 not stopped. Connectivity/tool discovery alone does not establish useful-operation
 parity for every remote integration.
+
+The follow-up useful-operation checks used the generated company MCP configuration
+in a disposable Pi agent directory, plus MCP-NixOS temporarily added to that
+directory. Project opt-in/trust isolation was independently checked with the
+deterministic MCP fixture in `pi-cli.mjs`. Codegraph warned that the existing index
+uses extraction version 27 while its packaged engine uses 28; no reindex was done.
+Codebase Memory had no project index, so its operation used and removed a tiny
+disposable index rather than indexing this checkout.
+
+## Live local model evidence
+
+`tests/pi-models.mjs` uses the generated model catalog, a scratch agent directory
+allowing only local Ollama, and a random token in a synthetic file. Success
+requires an actual native `read` tool result and a final answer containing the
+previously unseen token. It neither uses company data nor certifies company
+policy approval.
+
+```sh
+export PI_MODELS_PATH="$(nix eval --raw \
+  --no-write-lock-file \
+  '.#darwinConfigurations.mb-pro-m5.config.home-manager.users."martin.klapper"' \
+  --apply 'h: "${h.home.file."${h.programs.pi-coding-agent.configDir}/models.json".source}"')"
+node tests/pi-models.mjs
+```
+
+With Ollama 0.40.17 and the two already-installed models, the initial checks found:
+
+- **PASS — `qwen3:14b`**: native file read and correct final token, about 4.7 seconds.
+  Both requests carried the configured `reasoning_effort: "none"`.
+- **FAIL — `qwen3-coder:30b`**: the request includes the native `read` schema, but
+  the model returns `<function=read>…</tool_call>` as plain text, with no tool call.
+  Direct replay of Pi's payload to Ollama reproduces it with both streaming and
+  non-streaming requests. A minimal request and the same payload without the
+  stock Pi system prompt return structured tool calls. This is a reproducible
+  prompt-sensitive compatibility gap; changing the token-limit field, shortening
+  the tool schema, or removing Pi's tool-list section does not fix it. Even a
+  minimal nonempty system message reproduces the missing opening tag.
+
+After the user requested a workaround, direct A/B requests showed that a short
+native format reminder fixes the missing opening tag while retaining the full
+system prompt. `model-compatibility.ts` installs that reminder only for the exact
+`ollama/qwen3-coder:30b` model, through Pi's structured `before_agent_start` sections.
+The coordinator and worker both install it. It does not interpret arbitrary model
+text as tool calls, grant tools, change provider policy, or alter the model default.
+Revalidate it when the Ollama/model/runtime versions change.
+
+The combined live test now **PASSES** with the built extension. Each model performs
+a native file read and returns the unseen token, then the actual forked read-only
+worker reads and reports a fresh token. Observed total times were about 2.9 seconds
+for Qwen3-Coder and 8.1 seconds for Qwen 14B. `PI_MODEL_IDS` can select a comma-separated
+subset for individual checks. The declared 30B-A3B/8B models are not installed and
+were not downloaded. Remote authenticated model checks remain pending.
 
 ## Remaining acceptance and rollout
 
@@ -168,11 +252,14 @@ acceptance work, not OpenCode retirement:
 1. Supply actual approved company provider IDs/scopes in private
    `~/.pi/agent/provider-policy.local.json`. It is currently absent. Company
    configuration intentionally requires it and denies requests without it.
-2. Authenticate the intended remote provider and personal-host OAuth integrations.
-   Run real remote/local model tool-use checks, including the Qwen workaround.
-3. Perform useful operations for remaining MCPs and trusted optional project MCPs.
-4. Run concurrent actual sessions in external Git worktrees and exercise plan-mode
-   shell and MCP paths through the interactive client.
+2. Authenticate and check the intended remote provider and personal-host OAuth
+   integrations. Test any further local models when installed; Qwen 14B and
+   Qwen3-Coder now pass with their respective workarounds.
+3. Complete useful operations for Linear, Figma, and optional Firefox on their
+   intended hosts.
+4. Exercise terminal-client input/rendering on-host. External-worktree isolation
+   and plan-mode shell/MCP enforcement now pass through separate native CLI/RPC
+   processes.
 5. Replay the rendered browser scenarios from `tests/opencode-verification.md`
    with actual image-capable children: work's two-review maximum, personal's
    three-review maximum, persistent-defect termination and missing-evidence cases.

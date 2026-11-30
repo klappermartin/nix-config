@@ -78,8 +78,14 @@ adapted to Pi's wrapper and paths.
 The company Ollama model catalog is shared with OpenCode. It declares the four
 existing models without downloading them. Qwen 14B uses Pi's supported
 `samplingParams.reasoning_effort = "none"` for the OpenAI-compatible API.
-Model/tool-use quality and actual endpoint compatibility still require live
-model checks. Use Pi `/login` and `/model` for remote providers.
+The workflow extension adds a native tool-call format reminder only for
+`ollama/qwen3-coder:30b`, in coordinators and children. Without it, Ollama 0.40.17
+can emit partial tool markup as plain text with a nonempty system prompt. This
+uses native tool parsing and retains the existing provider/tool enforcement.
+Live file-tool checks pass for both models in coordinators and read-only children.
+The other two local models and remote authenticated models remain unverified. See the
+[live-model evidence](../../../../tests/pi-verification.md#live-local-model-evidence).
+Use Pi `/login` and `/model` for remote providers.
 
 ## Custom provider policy
 

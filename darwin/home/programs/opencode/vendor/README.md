@@ -11,7 +11,7 @@ Original archive: <https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-
 
 | Local path | Original path | License |
 | --- | --- | --- |
-| `lsp-tools-mcp/cli.mjs` | `packages/lsp-tools-mcp/dist/cli.js` | MIT; retained in `lsp-tools-mcp/LICENSE` |
+| `../../ai-tools/vendor/lsp-tools-mcp/cli.mjs` | `packages/lsp-tools-mcp/dist/cli.js` | MIT; retained alongside the shared bundle |
 | `skills/ast-grep/` | `packages/shared-skills/skills/ast-grep/` | MIT; retained in its `LICENSE` |
 | `skills/data-scientist/` | `packages/shared-skills/skills/data-scientist/` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
 | `skills/eval-integrity/` | `packages/shared-skills/skills/eval-integrity/` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
@@ -25,7 +25,7 @@ The LSP file is a locally patched, self-contained ESM bundle, renamed `.mjs` so 
 does not need the parent package manifest. It imports Node built-ins only and
 does not require the old monorepo, plugin, or node_modules. Historical source-path
 comments and protocol identifiers inside it are upstream provenance. The
-[LSP snapshot record](lsp-tools-mcp/README.md) contains the source revision,
+[LSP snapshot record](../../ai-tools/vendor/lsp-tools-mcp/README.md) contains the source revision,
 open-document synchronization patch, reproducible build instructions, and
 qualification limits.
 Its independent upstream is <https://github.com/code-yeongyu/lsp-tools-mcp>;

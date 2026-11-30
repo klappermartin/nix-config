@@ -10,26 +10,11 @@ let
   anthropicAuthPluginV2 = "@ex-machina/opencode-anthropic-auth@2.0.0-next.5";
   delegation = pkgs.callPackage ./plugins/delegation/package.nix { };
   opencodeRuntime = pkgs.callPackage ./plugins/delegation/runtime-package.nix { };
-  # Projects opt in by command name; keep the Darwin app path and version-specific
-  # flags here so every project uses the same configured browser.
-  firefoxMcp = pkgs.writeShellApplication {
-    name = "firefox-devtools-mcp";
-    text = ''
-      exec ${lib.getExe pkgs.firefox-devtools-mcp} \
-        --firefox-path ${lib.escapeShellArg "${config.programs.firefox.package}/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox-devedition"} \
-        --enable-script --start-url about:blank "$@"
-    '';
+  tools = import ../ai-tools {
+    inherit lib pkgs;
+    firefoxPackage = config.programs.firefox.package;
   };
-
-  # Follow nixpkgs while retaining the privacy environment used by the MCP.
-  codegraph = pkgs.writeShellApplication {
-    name = "codegraph";
-    runtimeEnv = {
-      CODEGRAPH_TELEMETRY = "0";
-      DO_NOT_TRACK = "1";
-    };
-    text = ''exec ${lib.getExe pkgs.codegraph} "$@"'';
-  };
+  inherit (tools) codegraph firefoxMcp;
 
   # The version-pinned native backport exposes location config sources to
   # plugins. The wrapper also supplies project-opt-in MCP executables.
@@ -47,18 +32,10 @@ let
   };
 
   opencodeConfigDirectory = "${config.xdg.configHome}/opencode";
-  lspTools = pkgs.writeShellApplication {
+  lspTools = tools.lspTools {
     name = "lsp-tools-mcp";
-    # Nixpkgs supplies a fallback tsserver; workspace TypeScript takes precedence.
-    runtimeInputs = [ pkgs.typescript-language-server ];
-    runtimeEnv = {
-      LSP_TOOLS_MCP_USER_CONFIG = "${opencodeConfigDirectory}/lsp.json";
-      LSP_TOOLS_MCP_INSTALL_DECISIONS = "${opencodeConfigDirectory}/lsp-install-decisions.json";
-      LSP_TOOLS_MCP_PROJECT_CONFIG = ".opencode/lsp.json";
-    };
-    text = ''
-      exec ${pkgs.nodejs_22}/bin/node ${./vendor/lsp-tools-mcp/cli.mjs} "$@"
-    '';
+    configDirectory = opencodeConfigDirectory;
+    projectConfig = ".opencode/lsp.json";
   };
 in
 {

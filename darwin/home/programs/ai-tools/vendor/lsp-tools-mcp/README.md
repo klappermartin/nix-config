@@ -19,7 +19,9 @@
 The unpatched source build matched the original npm snapshot byte-for-byte.
 A second clean checkout plus this patch reproduced the patched bundle
 byte-for-byte. Bun 1.4.4 produces different output; use the recorded version.
-The existing LICENSE and NOTICE remain with the snapshot.
+The existing LICENSE remains with the snapshot. This directory is shared by
+OpenCode and Pi; each wrapper supplies its own configuration paths. The bundle
+and patch bytes are unchanged by the move from OpenCode's vendor directory.
 
 ## Behavior
 

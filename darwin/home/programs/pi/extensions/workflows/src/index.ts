@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { assertProviderAllowed } from "../../../runtime/provider-policy.ts";
 import { excludedSkill, loadSnapshot, modelParts, type Snapshot } from "./config.ts";
 import type { Start } from "./worker.ts";
+import { modelCompatibility } from "./model-compatibility.ts";
 
 type Child = {
 	id: string;
@@ -22,6 +23,7 @@ const text = (value: unknown) => ({ content: [{ type: "text" as const, text: typ
 const identifier = /^[a-f0-9-]{36}$/;
 
 export default function workflows(pi: ExtensionAPI) {
+	modelCompatibility(pi);
 	const agentDir = getAgentDir();
 	const running = new Map<string, { process: ChildProcess; child: Child; accepting: boolean }>();
 	let plan = false;

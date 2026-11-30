@@ -4,6 +4,7 @@ import {
 	type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { modelParts, type Selection } from "./config.ts";
+import { modelCompatibility } from "./model-compatibility.ts";
 
 export type Start = {
 	type: "start";
@@ -50,6 +51,7 @@ async function run(input: Start) {
 		noContextFiles: input.role.reviewer === true,
 		systemPrompt: `${input.role.system}\nDo not delegate. Report evidence and limitations to your coordinator.`,
 		extensionFactories: [
+			modelCompatibility,
 			...(input.role.mcp ? [createCodemodeExtension(), createToolSearchExtension(), createMcpExtension()] : []),
 			(pi) => {
 				pi.on("turn_start", (_event, ctx) => {

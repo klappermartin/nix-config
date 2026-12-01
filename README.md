@@ -115,9 +115,9 @@ local-AI features; the common Firefox extension list is factored into
 Darwin packages are grouped under `modules/darwin/packages/` by purpose. Both
 hosts import programming, productivity, communication, and other tools; the M2
 alone imports gaming. Homebrew productivity and entertainment casks are shared;
-gaming casks (Steam, League of Legends, and GeForce NOW) are enabled on both hosts.
-Prefer Nix packages where macOS is supported; these gaming clients require
-Homebrew. League of Legends requires completing Riot's interactive installer.
+Steam and GeForce NOW are installed through Homebrew on both hosts. To install
+League of Legends, download the Mac installer directly from
+[Riot](https://www.leagueoflegends.com/en-us/download/).
 
 Home Manager remains the user-configuration layer, but `modules/home/base.nix`
 is evaluated on Linux as well as Darwin. A future NixOS host can use

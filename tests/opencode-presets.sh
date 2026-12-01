@@ -31,7 +31,8 @@ clean "$(command -v nix-instantiate)" --eval --strict --json "$src/agents/review
       settings:{baseURL:"http://127.0.0.1:1/v1",apiKey:"fixture"},
       models:{sample:{name:"Sample"}}}}) | from_entries)}' > "$cfg/opencode.jsonc"
 cp -R "$src/presets" "$cfg/presets"
-for skill in "$src"/skills/{delegation,ui-screenshot-review} "$src/vendor/skills/visual-qa"; do
+shared="$src/../ai-tools"
+for skill in "$src/skills/delegation" "$shared/skills/ui-screenshot-review" "$shared/vendor/skills/visual-qa"; do
   cp -R "$skill" "$cfg/skills/"
 done
 

@@ -223,20 +223,10 @@ contracts, distinct from hard `steps` limits. Missing required roles/images or
 unexecuted interactions mean **NOT VERIFIED**. Use fresh sessions when changing
 workflow: changing configuration does not erase retained conversation context.
 
-| Skill | Migration |
-| --- | --- |
-| ast-grep | Reused complete directory |
-| data-scientist | Reused complete directory |
-| delegation | Pi-specific tool and continuation contract |
-| eval-integrity | Reused complete directory |
-| git-master | Reused complete directory |
-| lsp-setup | Pi instructions, complete prepared references/scripts |
-| oss-reference | Shared pinned `inputs.oss-ref` skill |
-| playwright | Reused CLI-oriented skill |
-| ui-screenshot-review | Reused bounded review/evidence contract |
-| remove-ai-slops | Reused complete directory |
-| security-review | Reused bounded reviewer contract |
-| visual-qa | Reused complete directory and image/TUI helpers |
+Pi installs the [common skill catalog](../ai-tools/skills.nix) plus its own
+[`delegation`](skills/delegation/SKILL.md) and [prepared `lsp-setup`](skills/lsp-setup/package.nix).
+The [reviewer prompts](../ai-tools/reviewers.nix) are also shared; Pi's worker
+tools and MCP permissions are defined in [`agents/default.nix`](agents/default.nix).
 
 Each skill is linked once, without duplicate explicit `settings.skills` entries.
 External `~/.agents/skills` and `~/.claude/skills` remain independently owned.
@@ -277,6 +267,4 @@ remote model still needs configuration and a live smoke check.
 
 For recovery, switch the known-good explicit-host configuration, stop Pi, and
 restore affected mutable files from the private backup while retaining newer
-sessions. OpenCode and its state remain available. Retirement is a later step:
-Pi still reuses assets under the OpenCode directory, which must be moved before
-removing that module/directory.
+sessions. OpenCode and its state remain available during coexistence.

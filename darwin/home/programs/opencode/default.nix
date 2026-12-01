@@ -13,6 +13,7 @@ let
     firefoxPackage = config.programs.firefox.package;
   };
   inherit (tools) codegraph firefoxMcp;
+  sharedSkills = import ../ai-tools/skills.nix inputs.oss-ref;
 
   # Use stock OpenCode and supply project-opt-in MCP executables.
   opencode = pkgs.writeShellApplication {
@@ -80,19 +81,9 @@ in
       };
     };
     agents.librarian = ./agents/librarian.md;
-    skills = {
-      ast-grep = ./vendor/skills/ast-grep;
-      data-scientist = ./vendor/skills/data-scientist;
+    skills = sharedSkills // {
       delegation = ./skills/delegation;
-      eval-integrity = ./vendor/skills/eval-integrity;
-      git-master = ./vendor/skills/git-master;
-      lsp-setup = ./vendor/skills/lsp-setup;
-      oss-reference = "${inputs.oss-ref}/skills/oss-reference";
-      playwright = ./skills/playwright;
-      ui-screenshot-review = ./skills/ui-screenshot-review;
-      remove-ai-slops = ./vendor/skills/remove-ai-slops;
-      security-review = ./vendor/skills/security-review;
-      visual-qa = ./vendor/skills/visual-qa;
+      lsp-setup = ../ai-tools/vendor/skills/lsp-setup;
     };
   };
 

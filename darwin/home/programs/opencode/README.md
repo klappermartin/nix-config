@@ -242,9 +242,10 @@ See [runtime verification](../../../../tests/opencode-verification.md) for
 repeatable permission/provider enforcement, preset and rendered UI
 checks, including their observed results and limitations.
 
-The `programs.opencode.skills` map in [`default.nix`](default.nix) is the
-installed skill list. It combines [vendored skills](vendor/README.md), local
-[workflow skills](skills/), and `oss-reference` from the pinned standalone flake.
+[`default.nix`](default.nix) installs the [common skill catalog](../ai-tools/skills.nix)
+plus OpenCode's `delegation` and `lsp-setup` skills. See [vendor provenance](../ai-tools/vendor/README.md)
+for sources and licenses. The five [shared reviewer prompts](../ai-tools/reviewers.nix)
+receive their OpenCode permissions in [`agents/reviewers.nix`](agents/reviewers.nix).
 The [patched LSP CLI](../ai-tools/vendor/lsp-tools-mcp/README.md) is shared with Pi.
 
 Personal skills in `~/.agents/skills/` and `~/.claude/skills/` are managed outside

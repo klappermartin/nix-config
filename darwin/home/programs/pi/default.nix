@@ -18,19 +18,10 @@ let
     projectConfig = ".pi/lsp.json";
   };
   json = pkgs.formats.json { };
-  skills = {
-    ast-grep = ../opencode/vendor/skills/ast-grep;
-    data-scientist = ../opencode/vendor/skills/data-scientist;
+  sharedSkills = import ../ai-tools/skills.nix inputs.oss-ref;
+  skills = sharedSkills // {
     delegation = ./skills/delegation;
-    eval-integrity = ../opencode/vendor/skills/eval-integrity;
-    git-master = ../opencode/vendor/skills/git-master;
     lsp-setup = pkgs.callPackage ./skills/lsp-setup/package.nix { };
-    oss-reference = "${inputs.oss-ref}/skills/oss-reference";
-    playwright = ../opencode/skills/playwright;
-    ui-screenshot-review = ../opencode/skills/ui-screenshot-review;
-    remove-ai-slops = ../opencode/vendor/skills/remove-ai-slops;
-    security-review = ../opencode/vendor/skills/security-review;
-    visual-qa = ../opencode/vendor/skills/visual-qa;
   };
 in
 {

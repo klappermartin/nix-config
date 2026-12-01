@@ -1,6 +1,6 @@
 { runCommand }:
 runCommand "pi-lsp-setup-skill" { } ''
-  cp -R ${../../../opencode/vendor/skills/lsp-setup} "$out"
+  cp -R ${../../../ai-tools/vendor/skills/lsp-setup} "$out"
   chmod -R u+w "$out"
   cp ${./SKILL.md} "$out/SKILL.md"
   substituteInPlace "$out/scripts/verify-lsp.ts" \

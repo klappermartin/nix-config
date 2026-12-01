@@ -36,35 +36,35 @@ cd ~/nix
 ```
 ### Initial Setup
 
-1. Run the darwin-rebuild supplied by this repository's locked Darwin input:
+Build as the user whose HTTPS Git credentials can fetch the private `oss-ref`
+input. Select the host you are actually installing: `mb-pro` (personal M2) or
+`mb-pro-m5` (company M5). From the repository root:
 
 ```bash
-sudo -H nix --extra-experimental-features 'nix-command flakes' \
-  run .#darwin-rebuild -- switch --flake .#mb-pro
+host=mb-pro
+nix --extra-experimental-features 'nix-command flakes' build \
+  --no-write-lock-file ".#darwinConfigurations.${host}.system" --out-link "result-${host}"
 ```
 
-The flake features are passed explicitly because this first switch runs as root;
-your `~/.config/nix/nix.conf` applies to your user, not root. `-H` gives the
-sudo command root's home directory instead of inheriting your user `HOME`.
-
-2. After the first switch, you can use:
+After the build succeeds, install and activate that exact output. Root does
+not need Git credentials or another flake evaluation:
 ```bash
-sudo darwin-rebuild switch --flake .#mb-pro
+sudo nix-env --profile /nix/var/nix/profiles/system --set "$(readlink "result-${host}")"
+sudo "./result-${host}/sw/bin/darwin-rebuild" activate
 ```
 
-Use `mb-pro-m5` instead of `mb-pro` for the second MacBook. Explicit selectors
-make installation independent of the machine's current LocalHostName.
+For the Pi migration, check the [per-host acceptance status](tests/pi-verification.md#remaining-acceptance-and-rollout) before activating.
 
 ### Second MacBook
 
 Both M2 and M5 use `aarch64-darwin`; no hardware configuration or CPU-specific
 package set is needed. `hosts/mb-pro-m5/default.nix` imports the same Darwin
-configuration. Review its username before installation (currently `martin`).
+configuration. The M5 Home Manager user is `martin.klapper`; the M2 user is `martin`.
 Host identity/platform and future exceptions belong in `hosts/<name>/default.nix`.
 For example, host-local Home Manager overrides can set:
 
 ```nix
-home-manager.users.martin.workstation.desktop = {
+home-manager.users."martin.klapper".workstation.desktop = {
   networkInterface = "en0";
   spaceKeysPerDisplay = 4; # focused-display hotkey indices
   spaceCount = 10;        # global status-bar slots across all displays
@@ -129,8 +129,7 @@ certified portable and should be extracted individually when needed.
 
 ```sh
 nix flake check --no-build --no-write-lock-file
-nix build --no-write-lock-file .#darwinConfigurations.mb-pro.system
-sudo darwin-rebuild switch --flake .#mb-pro
+nix build --no-link --no-write-lock-file .#darwinConfigurations.mb-pro.system
 ```
 
 For a source-only, offline evaluation (requires cached input sources):
@@ -142,7 +141,8 @@ nix eval --offline --no-write-lock-file \
 ```
 
 Update inputs deliberately with `nix flake update`, review `flake.lock`, then run
-the checks and build before switching. `nix flake check --no-build` does not build the complete
+the checks and build before switching using the [user-build activation steps](#initial-setup).
+`nix flake check --no-build` does not build the complete
 system. A build does not activate it or validate live permissions, hotkeys, or
 application behavior. After a switch, check the managed skhd agent and exercise
 window/space bindings and the status bar:
@@ -201,20 +201,12 @@ and agent skill come from the pinned standalone
 private and unreleased; fetching it requires repository access through the user's
 HTTPS Git credential helper.
 
-Build as your user, then activate the prebuilt system so root does not need
-GitHub credentials (select `mb-pro` on the other Mac):
+Both OpenCode and Pi install the `oss-reference` skill from that same input.
+The CLI is written in TypeScript; its Nix package supplies Bun and Git.
+A weekly launchd agent reports orphaned references without deleting them.
 
-```sh
-nix build .#darwinConfigurations.mb-pro-m5.system --out-link result-oss-ref
-sudo nix-env --profile /nix/var/nix/profiles/system --set "$(readlink result-oss-ref)"
-sudo ./result-oss-ref/sw/bin/darwin-rebuild activate
-```
-
-Full command documentation is in the installed
-`~/.config/opencode/skills/oss-reference/SKILL.md`. A weekly launchd agent reports
-orphaned references without deleting them.
-
-Projects can declare npm package-to-repository mappings in `.oss-references.json`.
+`oss-ref init` guides you through selecting npm dependencies offline; use
+`--non-interactive` to scaffold without prompts. It writes `.oss-references.json`.
 After dependency installation, `oss-ref sync` updates reference symlinks to the
 installed versions. `oss-ref check` detects drift without fetching or changing
 files. Both accept an optional manifest path and support hoisted/scoped packages.
@@ -228,10 +220,6 @@ nix build .#checks.aarch64-darwin.oss-references
 nix build .#checks.aarch64-darwin.oss-references-home-manager
 ```
 
-The command is a typed Python application using only the Python standard
-library at runtime; Nix supplies its interpreter and Git. Pyright and pytest
-are development/check dependencies, not user-managed installations.
-
 Home Manager writes `~/.config/oss-ref/config.toml`, selects the XDG store
 `~/.local/share/oss-ref`, and explicitly scopes consumers to each Mac's `~/code`.
 Checkouts use repository/ref hashes under `v2/checkouts` with ownership metadata.
@@ -239,14 +227,13 @@ Checkouts use repository/ref hashes under `v2/checkouts` with ownership metadata
 Home Manager exports the same settings. Existing shells retain their previous
 environment until refreshed.
 
-All consumers must be discoverable under those roots. Pruning walks the store
-entries and checks each one for incoming consumer links, confirming apparent
-orphans with a full scan. Missing roots, scan errors, or unresolved symlink
-loops encountered during verification abort pruning; links into clone
-subdirectories protect the whole clone. `add` reuses a verified
-repository/version and rejects destinations outside the discovery scope. Preview with `oss-ref prune --dry-run`; delete with
-`oss-ref prune --yes --min-age 7d`. After auditing existing consumers, automatic
-deletion can be enabled with `services.oss-references-pruner.dryRun = false`.
+Pruning uses the registry; it does not scan project trees for symlinks.
+Missing projects retain their registered checkouts. Register manually created
+links explicitly. For an existing schema-2 store, start with
+`oss-ref registry migrate --discover --dry-run` and follow the standalone
+project's [cutover guide](https://github.com/klappermartin/oss-ref/blob/63e86d67432ff559bbc32673d609f6f65e9b11c2/docs/cutover.md).
+Review `oss-ref doctor --json` and `oss-ref prune --dry-run --min-age 7d`
+before enabling any deletion.
 
 ## TODO List
 

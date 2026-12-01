@@ -239,13 +239,13 @@ Roll back by removing only
 the preset link you created (or its merged entries); retain all private policy.
 
 See [runtime verification](../../../../tests/opencode-verification.md) for
-repeatable permission/provider enforcement, concurrent-service and rendered UI
+repeatable permission/provider enforcement, preset and rendered UI
 checks, including their observed results and limitations.
 
-The existing Nix-managed skills are `ast-grep`, `git-master`, `lsp-setup`,
-`visual-qa`, `playwright`, and `oss-reference`. The first four and the standalone
-LSP CLI are snapshots under [`vendor/`](vendor/README.md); `playwright` is local,
-and `oss-reference` comes from the pinned standalone `oss-ref` flake input.
+The `programs.opencode.skills` map in [`default.nix`](default.nix) is the
+installed skill list. It combines [vendored skills](vendor/README.md), local
+[workflow skills](skills/), and `oss-reference` from the pinned standalone flake.
+The [patched LSP CLI](../ai-tools/vendor/lsp-tools-mcp/README.md) is shared with Pi.
 
 Personal skills in `~/.agents/skills/` and `~/.claude/skills/` are managed outside
 this repository. Project skills belong in `.agents/skills/` or `.opencode/skills/`.

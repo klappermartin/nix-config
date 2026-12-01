@@ -6,7 +6,6 @@ evidence. No plugin, real credential, or external provider is used.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,10 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("service_fixture", ROOT / "tests/opencode-service.py")
-service = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(service)
+from fixtures import opencode_service as service
 PRIMARIES = ("build", "plan", "fixture-control")
 
 
@@ -153,7 +149,7 @@ class NativeDelegation(service.Fixture):
         value = self.api("post", f"/api/session/{session}/permission", {
             "action": action, "resources": [role],
         })["data"]
-        assert value["effect"] == expected, value
+        assert value["effect"] == expected, (action, role, expected, value)
 
     def dispatch(self, session, role, child=None, model=None, steps=False):
         self.counter += 1

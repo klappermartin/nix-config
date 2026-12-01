@@ -8,16 +8,13 @@
 let
   # Share Anthropic authentication across Macs; work-directory policy disables it.
   anthropicAuthPluginV2 = "@ex-machina/opencode-anthropic-auth@2.0.0-next.5";
-  delegation = pkgs.callPackage ./plugins/delegation/package.nix { };
-  opencodeRuntime = pkgs.callPackage ./plugins/delegation/runtime-package.nix { };
   tools = import ../ai-tools {
     inherit lib pkgs;
     firefoxPackage = config.programs.firefox.package;
   };
   inherit (tools) codegraph firefoxMcp;
 
-  # The version-pinned native backport exposes location config sources to
-  # plugins. The wrapper also supplies project-opt-in MCP executables.
+  # Use stock OpenCode and supply project-opt-in MCP executables.
   opencode = pkgs.writeShellApplication {
     name = "opencode";
     runtimeInputs = [
@@ -28,7 +25,7 @@ let
     runtimeEnv = {
       OPENCODE_DISABLE_AUTOUPDATE = "1";
     };
-    text = ''exec ${lib.getExe opencodeRuntime} "$@"'';
+    text = ''exec ${lib.getExe pkgs.opencode} "$@"'';
   };
 
   opencodeConfigDirectory = "${config.xdg.configHome}/opencode";
@@ -44,10 +41,8 @@ in
     package = opencode;
     settings = {
       agents = import ./agents/reviewers.nix;
-      plugins = [
-        anthropicAuthPluginV2
-        "${opencodeConfigDirectory}/delegation"
-      ];
+      plugins = [ anthropicAuthPluginV2 ];
+      instructions = [ "${opencodeConfigDirectory}/presets/delegation.md" ];
       mcp.servers = {
         codegraph = {
           type = "local";
@@ -103,9 +98,6 @@ in
 
   xdg.configFile."opencode/commands/handoff.md".source = ./commands/handoff.md;
   xdg.configFile."opencode/presets".source = ./presets;
-  # Explicit registration avoids auto-discovery adding a second policy layer.
-  xdg.configFile."opencode/delegation".source = delegation;
-  xdg.configFile."opencode/schemas/delegation-v1.json".source = "${delegation}/options.schema.json";
 
   home.packages = [
     codegraph

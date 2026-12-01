@@ -3,9 +3,7 @@
 set -euo pipefail
 umask 077
 src=$(cd "${1:-$(dirname "$0")/..}/darwin/home/programs/opencode" && pwd -P)
-oc=$(command -v opencode)
-plugin=${OPENCODE_DELEGATION_PLUGIN:-$src/plugins/delegation}
-test -s "$plugin/dist/index.js" || { echo 'Build the delegation plugin first' >&2; exit 1; }
+oc=${OPENCODE_BIN:-$(command -v opencode)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -27,7 +25,8 @@ version=$(clean "$oc" --version)
 [[ $version == "opencode v2.4."* ]] || { echo "Expected 2.4.x, got $version" >&2; exit 1; }
 
 clean "$(command -v nix-instantiate)" --eval --strict --json "$src/agents/reviewers.nix" |
-  jq --arg plugin "$plugin" '{agents:., plugins:[$plugin], providers:(["fixture-work","fixture-local","fixture-other"] |
+  jq '{agents:., instructions:["~/.config/opencode/presets/delegation.md"],
+    providers:(["fixture-work","fixture-local","fixture-other"] |
     map({key:.,value:{package:"@opencode/ai/providers/openai-compatible",
       settings:{baseURL:"http://127.0.0.1:1/v1",apiKey:"fixture"},
       models:{sample:{name:"Sample"}}}}) | from_entries)}' > "$cfg/opencode.jsonc"
@@ -59,7 +58,8 @@ for profile in work personal; do
   run api get /api/config |
     jq -e --arg profile "$profile" '
       [.[] | .info.instructions[]?] ==
-        [("~/.config/opencode/presets/"+$profile+".md")]
+         ["~/.config/opencode/presets/delegation.md",
+          ("~/.config/opencode/presets/"+$profile+".md")]
     ' >/dev/null
   run debug agents > "$tmp/agents"
   jq -e --arg p "$provider" --arg m "$model" '

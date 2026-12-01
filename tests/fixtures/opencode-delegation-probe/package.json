@@ -1,7 +1,0 @@
-{
-  "name": "opencode-delegation-probe",
-  "version": "0.0.0",
-  "private": true,
-  "type": "module",
-  "exports": "./index.js"
-}

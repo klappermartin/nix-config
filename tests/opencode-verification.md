@@ -1,12 +1,18 @@
 # OpenCode preset verification
 
 Run deterministic runtime checks separately from the sandboxed Nix configuration
-check. With delegation installed, use the packaged `2.4.1-delegation.1` runtime
-and plugin (commands below), Python 3, Git, Nix and (for the shell test) jq:
+check. Build the stock-runtime wrapper and explicitly select it, so tests cannot
+accidentally exercise the previously installed patched executable. The examples
+below use the company host's Home Manager username. Python 3, Git, Nix and jq are
+also required.
 
 ```sh
+wrapper=$(nix build --no-link --print-out-paths --no-write-lock-file \
+  '.#darwinConfigurations.mb-pro-m5.config.home-manager.users."martin.klapper".programs.opencode.package')
+export OPENCODE_BIN="$wrapper/bin/opencode"
 bash tests/opencode-config.sh .
 bash tests/opencode-presets.sh .
+python3 tests/opencode-delegation.py --keep
 python3 tests/opencode-enforcement.py
 python3 tests/opencode-service.py
 ```
@@ -24,7 +30,93 @@ concurrent location-specific sessions and hot reload, and stops that service
 in `finally`. No live provider calls or changes to the user's service are needed.
 The checks are intentionally outside the Nix sandbox.
 
-## 27.05 input update — 2026-12-01
+## Native delegation migration — 2026-12-01
+
+Verified with stock **OpenCode 2.4.1**, without a delegation plugin:
+
+- Runtime: `/nix/store/a5mqccw5988wxphhjmp6sslid1fb7qgy-opencode-2.4.1`
+- Wrapper: `/nix/store/ixxh0ys27jqbs70yv0nsbjzqkgdiax3x-opencode`
+
+All four runtime suites passed:
+
+| Suite | Observed behavior |
+| --- | --- |
+| `opencode-delegation.py` | Complete child-directory allowlists for build, plan and a custom primary; unlisted-role denial; sibling isolation; parent-session model inheritance; explicit model override; actual one/two/unlimited-step execution; provider denial; native role-changing continuation; reload, deny-all and deletion recovery |
+| `opencode-enforcement.py` | Positive edit/shell/MCP controls; all five reviewers reject mutations and recursive delegation; denied provider receives no request |
+| `opencode-service.py` | Concurrent work/personal locations, session moves, retained context/model, live reload and cleanup on one isolated service |
+| `opencode-presets.sh` | Native instruction loading, both UI workflows, provider/skill policies, reviewer definitions/model overrides and an external linked worktree |
+
+Retained loopback evidence:
+
+- `$TMPDIR/opencode/native-delegation-b2q_xjju`
+- `$TMPDIR/opencode/enforcement-9z4fkohx`
+
+The native delegation fixture imports the shared service fixture directly. The
+old config-reader probe, probe plugin and adapter-specific tests were removed.
+The installed reviewer definitions and actual provider requests establish
+behavior; merely seeing a role in `/api/agent` is not an authorization test.
+
+The following build/check command passed:
+
+```sh
+nix build --no-link --print-out-paths --no-write-lock-file \
+  .#checks.aarch64-darwin.opencode-config \
+  .#checks.aarch64-darwin.pi-resources \
+  .#checks.aarch64-darwin.host-evaluation \
+  .#darwinConfigurations.mb-pro.system \
+  .#darwinConfigurations.mb-pro-m5.system
+```
+
+Host outputs:
+
+- `mb-pro`: `/nix/store/d176argnki9r1f36kywn666z2fa5whvj-darwin-system-27.05.1722c66`
+- `mb-pro-m5`: `/nix/store/akwaixkfk77kw1aips3f714mi46f1dly-darwin-system-27.05.1722c66`
+
+### Accepted native behavior
+
+- Role availability is expressed as each primary's ordered native permissions:
+  deny all `subagent` resources, then allow the complete desired set. Ordinary
+  child-directory rules can replace parent preferences, subject to native
+  configuration order, session permissions and higher-authority policies.
+- Omitted scalar preferences inherit. An empty role object preserves an
+  ancestor's model and step limit; a fresh child cannot use the retired adapter's
+  `"session"` reset syntax. Relocate a parent setting to regain omission-based
+  session-model inheritance/unlimited steps.
+- Continuation checks the supplied role. The fixture verifies that an old
+  excluded role can be changed to an allowed one while retaining the child ID
+  and stored model. The adapter's additional previous-role check is retired.
+- Common guidance is a native instruction, including in child sessions. It
+  distinguishes primary coordination from the child's bounded assignment.
+- There is no custom status tool, schema, resolver validation or config-reader
+  backport. The README documents native configuration/permission inspection.
+
+### Consumer inventory and rollout
+
+The local inventory scanned eight native configuration files under the account's
+code tree, OpenCode config directory and relevant ancestors. The only delegation
+registration found was the Home Manager-managed global package path, with no
+options. No private selection needed translation on this machine; native default
+role availability and model-neutral shared definitions preserve that baseline.
+Other hosts' private configurations must be checked when they are activated.
+
+No host activation or restart of the user's live service occurred during these
+checks. After activating the appropriate host generation, restart OpenCode's
+service outside an active session and start fresh work/personal sessions. Confirm
+the service reports the stock version and exercise the intended review command.
+Home Manager removes its obsolete plugin/schema links on activation.
+
+If a consumer has old plugin declarations, follow the
+[migration instructions](../darwin/home/programs/opencode/README.md#migrate-from-the-retired-adapter)
+before cutover. Rollback restores both the previous Nix generation and any
+consumer configuration backups. Existing transcripts retain old instructions.
+
+## Historical verification
+
+Everything below records earlier patched-runtime behavior. Its retired package
+names, probe commands and adapter guarantees are historical, not instructions
+for the current native setup.
+
+### 27.05 input update — 2026-12-01 (patched runtime)
 
 Revalidated with OpenCode **2.4.1-delegation.1**:
 

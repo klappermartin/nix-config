@@ -22,12 +22,6 @@
         touch "$out"
       '';
 
-  # Builds/typechecks and runs pure resolver tests offline. Live native-service
-  # fixtures remain separate from the sandbox.
-  opencode-delegation =
-    pkgs.callPackage ./darwin/home/programs/opencode/plugins/delegation/package.nix
-      { };
-
   # Typecheck/build and pure policy/resolver checks. Live provider/MCP fixtures
   # run separately because they open loopback sockets and spawn child sessions.
   pi-workflows = pkgs.callPackage ./darwin/home/programs/pi/extensions/workflows/package.nix { };

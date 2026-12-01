@@ -1,298 +1,275 @@
 #!/usr/bin/env python3
-"""Actual delegation adapter acceptance tests with an isolated native service.
+"""Native delegation regression tests using a stock runtime and loopback provider.
 
-Build the plugin first (or set OPENCODE_DELEGATION_PLUGIN to its Nix output).
-Use the packaged native runtime on PATH. No real provider credentials are used.
+Set OPENCODE_BIN to the built executable. --keep retains isolated API/provider
+evidence. No plugin, real credential, or external provider is used.
 """
 
 import argparse
-import concurrent.futures
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import socket
 import tempfile
 import threading
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("delegation_probe", ROOT / "tests/opencode-delegation-probe.py")
-probe = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(probe)
-service = probe.service
+spec = importlib.util.spec_from_file_location("service_fixture", ROOT / "tests/opencode-service.py")
+service = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(service)
+PRIMARIES = ("build", "plan", "fixture-control")
 
 
-class Adapter(probe.Probe):
-    def before_start(self):
-        self.plugin = Path(os.environ.get(
-            "OPENCODE_DELEGATION_PLUGIN",
-            str(ROOT / "darwin/home/programs/opencode/plugins/delegation"),
-        )).resolve()
-        assert (self.plugin / "dist/index.js").is_file(), "Build the delegation plugin first"
-        for path in [self.parent / "opencode.json", self.child_config,
-                     self.parent / ".opencode/opencode.json", self.child / ".opencode/opencode.json"]:
-            path.unlink()
-        self.run_config["plugins"] = [self.entry({})]
-        self.run_config["agents"]["fixture-hidden"] = {
-            "mode": "subagent", "hidden": True, "description": "Maintenance fixture",
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append(body)
+        self.server.paths.append(self.path)
+        messages = body.get("messages", [])
+        driver = next((i for i in range(len(messages) - 1, -1, -1)
+                       if messages[i]["role"] == "user"
+                       and isinstance(messages[i].get("content"), str)
+                       and messages[i]["content"].startswith("DELEGATION_DRIVER:")), None)
+        delta, reason = {"role": "assistant", "content": "fixture done"}, "stop"
+        call = None
+        if driver is not None and not any(m["role"] == "tool" for m in messages[driver + 1:]):
+            call = {"name": "subagent", "arguments": self.server.calls[messages[driver]["content"]]}
+        elif driver is None and any("STEP:" in str(m.get("content")) for m in messages):
+            # Without a limit this takes three requests: two reads, then a summary.
+            tools = {t["function"]["name"] for t in body.get("tools", [])}
+            if "read" in tools and sum(m["role"] == "tool" for m in messages) < 2:
+                call = {"name": "read", "arguments": {"path": str(self.server.sentinel)}}
+        if call:
+            delta = {"role": "assistant", "tool_calls": [{
+                "index": 0, "id": f"call_{len(self.server.requests)}", "type": "function",
+                "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])},
+            }]}
+            reason = "tool_calls"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for content, finish in [(delta, None), ({}, reason)]:
+            chunk = {
+                "id": "chatcmpl-native", "object": "chat.completion.chunk", "created": 1,
+                "model": body["model"],
+                "choices": [{"index": 0, "delta": content, "finish_reason": finish}],
+            }
+            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def selection(*roles):
+    rules = [{"action": "subagent", "resource": "*", "effect": "deny"}]
+    rules += [{"action": "subagent", "resource": role, "effect": "allow"} for role in roles]
+    return {"agents": {primary: {"permissions": rules} for primary in PRIMARIES}}
+
+
+class NativeDelegation(service.Fixture):
+    def prepare(self, provider):
+        version = self.run("--version").stdout.strip()
+        assert version.startswith("opencode v2."), version
+        assert "-delegation." not in version, "Run this fixture against stock OpenCode"
+        print(version, flush=True)
+        self.provider = provider
+        self.counter = 0
+        self.parent = Path(self.env["HOME"]) / "projects"
+        self.child = self.parent / "child"
+        self.sibling = self.parent / "sibling"
+        self.nested = self.child / "nested"
+        self.nested.mkdir(parents=True)
+        self.sibling.mkdir()
+        self.child_config = self.child / "opencode.jsonc"
+        provider.sentinel = self.child / "sentinel.txt"
+        provider.sentinel.write_text("native read fixture\n")
+        definition = {
+            "package": "@opencode/ai/providers/openai-compatible",
+            "settings": {"baseURL": f"http://127.0.0.1:{provider.server_port}/v1", "apiKey": "synthetic"},
+            "models": {
+                name: {"name": name, "capabilities": {"tools": True},
+                       "limit": {"context": 100000, "output": 4096}}
+                for name in ("parent-a", "parent-b", "native", "preferred")
+            },
         }
-        denied = json.loads(json.dumps(self.run_config["providers"]["fixture"]))
-        denied["settings"]["baseURL"] += "/denied"
-        self.run_config["providers"]["denied"] = denied
-        service.write_json(self.config / "opencode.json", self.run_config)
+        readonly = [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "read", "resource": "*", "effect": "allow"},
+        ]
+        shutil.copytree(service.SOURCE / "presets", self.config / "presets")
+        service.write_json(self.config / "opencode.json", {
+            "model": "fixture/parent-a",
+            "instructions": ["~/.config/opencode/presets/delegation.md"],
+            "providers": {
+                "fixture": definition,
+                "fixture-denied": {**definition, "settings": {
+                    **definition["settings"],
+                    "baseURL": f"http://127.0.0.1:{provider.server_port}/denied/v1",
+                }},
+            },
+            "agents": {
+                "fixture-control": {"mode": "primary", "description": "Native test coordinator"},
+                **{role: {"mode": "subagent", "description": role, "permissions": readonly}
+                   for role in ("fixture-a", "fixture-b", "fixture-c", "fixture-extra")},
+            },
+            "permissions": [{"action": "execute", "resource": "*", "effect": "deny"}],
+            "policies": [
+                {"action": "provider.use", "resource": "*", "effect": "deny"},
+                {"action": "provider.use", "resource": "fixture", "effect": "allow"},
+            ],
+            "snapshots": False,
+        })
+        parent = selection("fixture-a", "fixture-b")
+        parent["agents"]["fixture-a"] = {"model": "fixture/native", "steps": 9}
+        for primary in PRIMARIES:
+            parent["agents"][primary]["permissions"].append(
+                {"action": "shell", "resource": "fixture-existing", "effect": "deny"})
+        service.write_json(self.parent / "opencode.jsonc", parent)
+        child = selection("fixture-b", "fixture-c")
+        child["agents"]["fixture-b"] = {"model": "fixture/preferred", "steps": 2}
+        service.write_json(self.child_config, child)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        self.run("service", "set", "port", str(port))
+        self.run("service", "start")
+        info = self.api("get", "/api/info")
+        self.pid = info["pid"]
+        assert info["version"] == version.removeprefix("opencode v"), info
+        assert Path(info["paths"]["tmp"]).is_relative_to(self.root), info
 
-    def entry(self, options):
-        return {"package": str(self.plugin), "options": options}
+    def launch(self, location, primary="fixture-control", model="parent-a"):
+        return self.api("post", "/api/session", {
+            "location": {"directory": str(location)}, "agent": primary,
+            "model": {"providerID": "fixture", "id": model}, "title": "Native delegation fixture",
+        })["data"]["id"]
 
-    def invoke(self, session, tool, arguments):
+    def decision(self, session, role, expected, action="subagent"):
+        value = self.api("post", f"/api/session/{session}/permission", {
+            "action": action, "resources": [role],
+        })["data"]
+        assert value["effect"] == expected, value
+
+    def dispatch(self, session, role, child=None, model=None, steps=False):
         self.counter += 1
+        marker = f"{'STEP' if steps else 'CHILD'}:{self.counter}"
         text = f"DELEGATION_DRIVER:{self.counter}"
-        self.provider.calls[text] = {"tool": tool, "arguments": arguments}
+        call = {"agent": role, "description": "Native fixture assignment", "prompt": marker}
+        if child:
+            call["sessionID"] = child
+        if model:
+            call["model"] = model
+        self.provider.calls[text] = call
         self.api("post", f"/api/session/{session}/prompt", {"text": text})
         self.api("post", f"/api/experimental/session/{session}/wait")
         messages = self.api("get", f"/api/session/{session}/message")["data"]
-        return next(part["state"] for message in messages if message["type"] == "assistant"
-                    for part in message["content"] if part["type"] == "tool" and part["name"] == tool)
+        service.write_json(self.root / f"messages-{self.counter}.json", messages)
+        states = [part["state"] for m in messages if m["type"] == "assistant"
+                  for part in m["content"] if part["type"] == "tool" and part["name"] == "subagent"
+                  and part["state"].get("input", {}).get("prompt") == marker]
+        assert len(states) == 1, states
+        return states[0], marker
 
-    def status(self, session):
-        state = self.invoke(session, "delegation_status", {})
+    def child_requests(self, marker):
+        return [body for body in self.provider.requests if any(
+            m["role"] == "user" and marker in str(m.get("content", "")).splitlines()
+            for m in body.get("messages", []))]
+
+    def allowed(self, session, role, expected_model, **options):
+        state, marker = self.dispatch(session, role, **options)
         assert state["status"] == "completed", state
-        return json.loads(next(c["text"] for c in state["content"] if c["type"] == "text"))
-
-    def wait_status(self, session, names, strategy=None, valid=True, error=None):
-        def check():
-            value = self.status(session)
-            assert value["valid"] == valid, value
-            assert {a["id"] for a in value["agents"]} == set(names), value
-            if error:
-                assert error in value.get("error", ""), value
-            if strategy:
-                assert next(a for a in value["agents"] if a["id"] == "fixture-worker")["model"]["kind"] == strategy, value
-            return value
-        return service.eventually(check)
-
-    def write(self, path, agents):
-        service.write_json(path, {"plugins": [self.entry({"agents": agents})]})
-
-    def child_info(self, result, model=None):
-        assert result["status"] == "completed", result
-        child = result["metadata"]["sessionID"]
+        child = state["metadata"]["sessionID"]
         self.api("post", f"/api/experimental/session/{child}/wait")
         info = self.api("get", f"/api/session/{child}")["data"]
-        if model:
-            assert info["model"]["id"] == model, info
-            marker = f"CHILD:{self.counter}"
-            assert any(b["model"] == model and any(
-                m["role"] == "user" and marker in str(m.get("content", ""))
-                for m in b["messages"]) for b in self.provider.requests), (model, marker)
-        return info
+        assert info["agent"] == role, info
+        assert info["model"]["id"] == expected_model, info
+        requests = self.child_requests(marker)
+        assert requests and all(body["model"] == expected_model for body in requests), requests
+        return child, requests
 
-    def deny(self, session, agent="fixture-other", child=None):
+    def denied(self, session, role, **options):
         before = {s["id"] for s in self.api("get", f"/api/session?parentID={session}")["data"]}
-        start = len(self.provider.requests)
-        result = self.dispatch(session, agent=agent, child=child)
-        assert result["status"] == "error", result
+        state, marker = self.dispatch(session, role, **options)
+        assert state["status"] == "error", state
         after = {s["id"] for s in self.api("get", f"/api/session?parentID={session}")["data"]}
         assert before == after, (before, after)
-        marker = f"CHILD:{self.counter}"
-        assert not any(any(m["role"] == "user" and marker in str(m.get("content", ""))
-                           for m in b["messages"]) for b in self.provider.requests[start:])
+        assert not self.child_requests(marker)
 
     def verify(self):
-        first = self.launch(self.child)
+        sessions = {}
+        for primary in PRIMARIES:
+            session = sessions[primary] = self.launch(self.child, primary)
+            for role, expected in (("fixture-a", "deny"), ("fixture-b", "allow"),
+                                   ("fixture-c", "allow"), ("fixture-extra", "deny")):
+                self.decision(session, role, expected)
+            self.decision(session, "fixture-existing", "deny", action="shell")
+            self.allowed(session, "fixture-b", "preferred")
+            self.allowed(session, "fixture-c", "parent-a")
+            self.denied(session, "fixture-a")
+            self.denied(session, "fixture-extra")
+        print("PASS complete child allowlists: build, plan, custom primary; unlisted roles denied", flush=True)
+
+        first = sessions["fixture-control"]
         sibling = self.launch(self.sibling)
-        initial = self.status(first)
-        assert initial["valid"], initial
-        names = {a["id"] for a in initial["agents"]}
-        assert {"general", "explore", "fixture-worker", "fixture-other"} <= names
-        assert not {"fixture-control", "build", "fixture-hidden"} & names
-        native = next(a for a in initial["agents"] if a["id"] == "fixture-worker")
-        assert native["model"]["kind"] == "native" and native["steps"] == 9, native
-        self.child_info(self.dispatch(first), "native")
-        # A selected target does not upgrade existing native ask/deny rules.
-        for effect in ("ask", "deny"):
-            self.api("patch", f"/api/session/{first}", {"permissions": [{
-                "action": "subagent", "resource": "fixture-worker", "effect": effect,
-            }]})
-            decision = self.api("post", f"/api/session/{first}/permission", {
-                "action": "subagent", "resources": ["fixture-worker"],
-            })["data"]
-            assert decision["effect"] == effect, decision
-            if effect == "ask":
-                self.api("post", f"/api/session/{first}/permission/{decision['id']}/reply",
-                         {"decision": "reject"})
-        self.api("patch", f"/api/session/{first}", {"permissions": []})
-        print("PASS native default selection/model/steps", flush=True)
+        self.allowed(sibling, "fixture-a", "native")
+        self.denied(sibling, "fixture-c")
+        second = self.launch(self.child, model="parent-b")
+        self.allowed(second, "fixture-c", "parent-b")
+        self.allowed(first, "fixture-b", "native", model="fixture/native")
+        print("PASS sibling isolation, session-model inheritance and explicit model override", flush=True)
 
-        parent_config = self.parent / "opencode.json"
-        self.write(parent_config, {
-            "fixture-worker": {"model": "fixture/preferred", "steps": 3},
-            "fixture-other": "inherit",
+        # Native empty objects preserve upstream preferences, unlike the retired adapter.
+        service.write_json(self.nested / "opencode.jsonc", {"agents": {"fixture-b": {}}})
+        nested = self.launch(self.nested)
+        _, limited = self.allowed(nested, "fixture-b", "preferred", steps=True)
+        _, unlimited = self.allowed(first, "fixture-c", "parent-a", steps=True)
+        assert len(limited) == 2, limited
+        assert len(unlimited) == 3, unlimited
+        assert self.provider.sentinel.read_text() == "native read fixture\n"
+        service.write_json(self.nested / "opencode.jsonc", {
+            "agents": {"fixture-b": {"model": "fixture/native", "steps": 1}},
         })
-        self.wait_status(first, ["fixture-worker", "fixture-other"], "explicit")
-        kept = self.child_info(self.dispatch(first), "preferred")["id"]
-        self.write(self.child_config, {"fixture-worker": {}})
-        self.wait_status(first, ["fixture-worker"], "session")
-        self.child_info(self.dispatch(first), "parent-a")
-        second = self.launch(self.child, "parent-b")
-        self.wait_status(second, ["fixture-worker"], "session")
-        self.child_info(self.dispatch(second), "parent-b")
-        agents = self.api("get", "/api/agent", location=self.child)["data"]
-        worker = next(a for a in agents if a["id"] == "fixture-worker")
-        assert "steps" not in worker and "model" not in worker, worker
-        self.deny(first)
-        self.child_info(self.dispatch(first, child=kept), "preferred")
-        print("PASS exact-set replacement, two session models, cleared steps, allowed continuation", flush=True)
 
-        self.child_info(self.dispatch(first, model="fixture/preferred"), "preferred")
-        self.child_info(self.dispatch(sibling, model="fixture/parent-b"), "parent-b")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            # API/catalog calls run concurrently without sharing driver counters.
-            left = pool.submit(self.api, "get", "/api/agent", location=self.child)
-            right = pool.submit(self.api, "get", "/api/agent", location=self.sibling)
-            assert next(a for a in left.result()["data"] if a["id"] == "fixture-worker").get("model") is None
-            assert next(a for a in right.result()["data"] if a["id"] == "fixture-worker")["model"]["id"] == "preferred"
-        print("PASS explicit tool-model precedence and simultaneous location isolation", flush=True)
+        def explicit_preferences():
+            agents = self.api("get", "/api/agent", location=self.nested)["data"]
+            role = next(a for a in agents if a["id"] == "fixture-b")
+            assert role["model"]["id"] == "native" and role["steps"] == 1, role
+        service.eventually(explicit_preferences)
+        _, single = self.allowed(nested, "fixture-b", "native", steps=True)
+        assert len(single) == 1, single
+        print("PASS native preference merging and actual one/two/unlimited-step execution", flush=True)
 
-        deep = self.child / "nested"
-        deep.mkdir()
-        self.write(self.child_config, {"fixture-worker": "inherit"})
-        self.wait_status(first, ["fixture-worker"], "explicit")
-        self.write(deep / "opencode.json", "inherit")
-        nested = self.launch(deep)
-        value = self.wait_status(nested, ["fixture-worker"], "explicit")
-        assert next(a for a in value["agents"] if a["id"] == "fixture-worker")["steps"] == 3
-        self.write(self.child_config, {"fixture-other": {}})
-        self.wait_status(first, ["fixture-other"])
-        self.deny(first, agent="fixture-other", child=kept)
-        assert self.api("get", f"/api/session/{kept}")["data"]["agent"] == "fixture-worker"
-        print("PASS three-level inheritance and excluded-child continuation protection", flush=True)
+        state, marker = self.dispatch(first, "fixture-c", model="fixture-denied/native")
+        assert state["status"] == "error", state
+        assert not self.child_requests(marker)
+        assert not any(path.startswith("/denied/") for path in self.provider.paths)
+        print("PASS provider policy blocks explicit model selection without a denied request", flush=True)
 
-        for invalid, error in [
-            ({"fixture-worker": "inherit", "unknown": {}}, "unknown"),
-            ({"fixture-control": {}}, "fixture-control"),
-            ({"fixture-worker": {"fallback": "session"}}, "fallback"),
-        ]:
-            self.write(self.child_config, invalid)
-            value = self.wait_status(first, [], valid=False, error=error)
-            assert str(self.child_config) in value["error"], value
-            self.deny(first, agent="fixture-worker")
-        self.write(parent_config, {})
-        self.write(self.child_config, {"fixture-worker": "inherit"})
-        value = self.wait_status(first, [], valid=False, error="no selected inherited entry")
-        assert "no selected inherited entry" in value["error"], value
-        self.write(self.child_config, {"fixture-worker": {}})
-        self.wait_status(first, ["fixture-worker"], "session")
-        self.child_info(self.dispatch(first), "parent-a")
-        self.write(self.child_config, {})
-        self.wait_status(first, [])
-        self.deny(first, agent="fixture-worker")
-        print("PASS fail-closed invalid options, recovery, reintroduction, empty-set denial", flush=True)
+        old_child, _ = self.allowed(first, "fixture-b", "preferred")
+        service.write_json(self.child_config, selection("fixture-c"))
+        service.eventually(lambda: self.decision(first, "fixture-b", "deny"))
+        self.denied(first, "fixture-b", child=old_child)
+        # Native continuation authorizes the supplied role, not the previous role.
+        continued, _ = self.allowed(first, "fixture-c", "preferred", child=old_child)
+        assert continued == old_child
+        self.allowed(sibling, "fixture-a", "native")
+        print("PASS reload; native continuation can change an excluded child's role", flush=True)
 
-        for model in ["denied/native", "fixture/missing"]:
-            self.write(self.child_config, {"fixture-worker": {"model": model}})
-            self.wait_status(first, ["fixture-worker"], "explicit")
-            start = len(self.provider.requests)
-            failed = self.child_info(self.dispatch(first))
-            assert failed.get("outcome") == "failed", failed
-            assert not any(any(m["role"] == "user" and f"CHILD:{self.counter}" in str(m.get("content", ""))
-                               for m in b["messages"]) for b in self.provider.requests[start:])
-        self.write(self.child_config, {"fixture-worker": {}})
-        self.wait_status(first, ["fixture-worker"], "session")
-        start = len(self.provider.requests)
-        failed = self.dispatch(first, model="denied/native")
-        assert failed["status"] == "error" and "not available" in str(failed), failed
-        assert not any(any(m["role"] == "user" and f"CHILD:{self.counter}" in str(m.get("content", ""))
-                           for m in b["messages"]) for b in self.provider.requests[start:])
-        print("PASS denied provider and unavailable model receive no child requests; no fallback", flush=True)
-
-        self.write(parent_config, {"fixture-other": {}})
-        self.wait_status(sibling, ["fixture-other"])
-        self.api("post", f"/api/session/{first}/move", {"directory": str(self.sibling)})
-        self.wait_status(first, ["fixture-other"])
-        self.deny(first, agent="fixture-worker")
-        self.api("post", f"/api/session/{first}/move", {"directory": str(self.child)})
-        self.wait_status(first, ["fixture-worker"])
+        service.write_json(self.child_config, selection())
+        service.eventually(lambda: self.decision(first, "fixture-c", "deny"))
+        self.denied(first, "fixture-c")
         self.child_config.unlink()
-        self.wait_status(first, ["fixture-other"])
-        parent_config.unlink()
-        self.wait_status(first, names, "native")
-        print("PASS moves and config deletion restore destination/native settings", flush=True)
-
-        origin = self.root / "git-origin"
-        linked = self.sibling / "linked"
-        subprocess.run(["git", "init", "-q", str(origin)], env=self.env, check=True, timeout=30)
-        subprocess.run(["git", "-C", str(origin), "-c", "user.name=Fixture",
-                        "-c", "user.email=test@example.invalid", "commit", "-q",
-                        "--allow-empty", "-m", "Fixture"], env=self.env, check=True, timeout=30)
-        subprocess.run(["git", "-C", str(origin), "worktree", "add", "-q", "--detach",
-                        str(linked)], env=self.env, check=True, timeout=30)
-        self.write(self.sibling / "opencode.json", {"fixture-other": {}})
-        worktree = self.launch(linked)
-        self.wait_status(worktree, ["fixture-other"])
-        self.child_info(self.dispatch(worktree, agent="fixture-other"), "parent-a")
-        self.deny(worktree, agent="fixture-worker")
-        (self.sibling / "opencode.json").unlink()
-        print("PASS external linked worktree uses its destination selection", flush=True)
-
-        # Repeated references through an actual symlink and file URL share the
-        # same plugin ID and the resolver recognizes the canonical directory.
-        alias = self.root / "adapter-alias"
-        alias.symlink_to(self.plugin, target_is_directory=True)
-        service.write_json(parent_config, {"plugins": [{
-            "package": str(alias), "options": {"agents": {"fixture-worker": {}}},
-        }]})
-        service.write_json(self.child_config, {"plugins": [{
-            "package": self.plugin.as_uri(), "options": {"agents": {"fixture-worker": "inherit"}},
-        }]})
-        self.wait_status(first, ["fixture-worker"], "session")
-        plugins = self.api("get", "/api/plugin", location=self.child)["data"]
-        assert len([p for p in plugins if p["id"] == "directory.delegation"]) == 1, plugins
-        self.child_info(self.dispatch(first), "parent-a")
-        print("PASS canonical symlink/file URL identity and one effective plugin", flush=True)
-
-        # Rapid successive valid/invalid edits must converge on the final
-        # declaration without retaining preferences from an intermediate state.
-        for agents in [
-            {"fixture-worker": {"model": "fixture/preferred", "steps": 2}},
-            {"fixture-worker": {"invalid": True}},
-            {"fixture-worker": {"model": "session"}},
-        ]:
-            self.write(self.child_config, agents)
-        self.wait_status(first, ["fixture-worker"], "session")
-        self.child_info(self.dispatch(first), "parent-a")
-        print("PASS rapid reload convergence removes obsolete preferences", flush=True)
-
-        # In-process source reads work without any shared-service discovery.
-        standalone = subprocess.run(
-            [self.oc, "--standalone", "debug", "agents"], cwd=self.child, env=self.env,
-            capture_output=True, text=True, timeout=60,
-        )
-        assert standalone.returncode == 0, standalone.stderr
-        print("PASS standalone runtime loads the bundled adapter", flush=True)
-
-        for body in self.provider.requests:
-            system = "\n".join(str(m.get("content", "")) for m in body["messages"] if m["role"] == "system")
-            is_child = any(m["role"] == "user" and "CHILD:" in str(m.get("content", "")) for m in body["messages"])
-            assert system.count("<directory-delegation>") == (0 if is_child else 1), system[:200]
-            assert "You are an AI agent" in system
-        print("PASS one primary contract, no child injection, base prompt retained", flush=True)
-
-        # Removing the final reference unloads all registrations and restores
-        # native roles/settings for future dispatch.
-        parent_config.unlink()
-        self.child_config.unlink()
-        del self.run_config["plugins"]
-        service.write_json(self.config / "opencode.json", self.run_config)
-        def unloaded():
-            plugins = self.api("get", "/api/plugin", location=self.child)["data"]
-            assert not any(p["id"] == "directory.delegation" for p in plugins), plugins
-        service.eventually(unloaded)
-        self.child_info(self.dispatch(first), "native")
+        service.eventually(lambda: self.decision(first, "fixture-a", "allow"))
+        self.allowed(first, "fixture-a", "native")
+        self.allowed(first, "fixture-b", "parent-a")
+        self.denied(first, "fixture-c")
         self.same_service()
-        print("PASS unload restores native behavior; shared service stays running", flush=True)
+        print("PASS deny-all, declaration deletion and inheritance recovery without service restart", flush=True)
 
 
 def main():
@@ -302,12 +279,12 @@ def main():
     os.umask(0o077)
     base = Path(tempfile.gettempdir()) / "opencode"
     base.mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="delegation-runtime-", dir=base)).resolve()
+    root = Path(tempfile.mkdtemp(prefix="native-delegation-", dir=base)).resolve()
     print(f"Artifacts: {root}", flush=True)
-    fixture = Adapter(root)
-    provider = ThreadingHTTPServer(("127.0.0.1", 0), probe.Provider)
-    provider.requests, provider.calls = [], {}
+    provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    provider.requests, provider.paths, provider.calls = [], [], {}
     threading.Thread(target=provider.serve_forever, daemon=True).start()
+    fixture = NativeDelegation(root)
     try:
         fixture.prepare(provider)
         fixture.verify()

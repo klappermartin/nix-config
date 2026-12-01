@@ -3,138 +3,140 @@
 Home Manager installs OpenCode V2, MCP executables, the TypeScript language
 server, and a small baseline of skills.
 
-## Directory-scoped delegation
+## Native directory-scoped delegation
 
-Home Manager explicitly registers the bundled adapter at
-`~/.config/opencode/delegation` (under your configured XDG config home). It also
-installs `schemas/delegation-v1.json`. There is no npm install at startup.
-Shared agents stay model-neutral and reviewers retain their read-only rules.
-The adapter injects the common delegation contract once per primary model
-request; work/personal presets select only the UI-review workflow.
+The wrapper runs stock nixpkgs OpenCode. Shared agents are model-neutral and
+reviewers retain their read-only permissions. Common delegation guidance is
+registered through native `instructions`; work/personal presets select the
+UI-review workflow. There is no custom delegation plugin or runtime patch.
 
-Configure **plugin options** in ordinary `opencode.json(c)` files. Native
-`agents` defines roles; the adapter's `options.agents` selects existing roles
-and model/step preferences. Replace the package path below with the actual
-absolute installation path (native plugin paths do not expand `~`).
+### Select a complete set of subagents
 
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [{
-    "package": "/Users/me/.config/opencode/delegation",
-    "options": {
-      "agents": {
-        "explore": "inherit",
-        "librarian": { "model": "fixture/research" },
-        "general": { "model": "session" },
-        "code-reviewer": { "model": "fixture/reviewer#careful", "steps": 12 }
-      }
-    }
-  }]
-}
-```
-
-A child directory can replace this selection:
+Put ordinary native configuration in `opencode.jsonc` at the directory whose
+descendants should use it. A primary's `subagent` permissions control its launches:
+deny everything first, then allow the complete desired set. Configure each
+primary you use; this example covers `build` and `plan`.
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [{
-    "package": "/Users/me/.config/opencode/delegation",
-    "options": {
-      "agents": {
-        "librarian": "inherit",
-        "general": {}
-      }
+  "agents": {
+    "build": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "general", "effect": "allow" },
+        { "action": "subagent", "resource": "code-reviewer", "effect": "allow" }
+      ]
+    },
+    "plan": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "general", "effect": "allow" },
+        { "action": "subagent", "resource": "code-reviewer", "effect": "allow" }
+      ]
     }
-  }]
+  }
 }
 ```
 
-Only librarian and general are now available. Librarian retains the parent's
-research model; general uses the **calling session's** model. A deeper directory
-without a declaration inherits that selection.
+Use the same pattern under `agents.<name>.permissions` for a custom primary.
+An unlisted role is denied even if it is added to the catalog later. The rules
+only affect subagent launches; child agents use their own tool permissions.
+The installed reviewer definitions deny mutations and recursive delegation.
 
-| Option | Result |
-| --- | --- |
-| No declaration, omitted `agents`, or `"agents": "inherit"` | Inherit the preceding selection |
-| `"agents": { ... }` | Replace the whole set with exactly these keys |
-| `"role": "inherit"` | Preserve that previously selected role's preferences |
-| `"role": {}` or `{ "model": "session" }` | Fresh preferences: clear model and step overrides |
-| Fresh object with `steps` only | Use the session model and this positive step limit |
-| `"agents": {}` | Deny all subagent dispatch, including explicitly requested delegation |
+A child directory can supply another complete permission block for each primary.
+Its initial deny-all cancels earlier subagent allows, then its exceptions select
+the new set. Keep only the deny-all rule to disable delegation. Omit the block
+to inherit; removing a local declaration restores the remaining native rules.
+An empty `agents` object or empty `permissions` array does **not** disable
+delegation or erase inherited rules.
 
-Initially every visible, eligible native subagent is selected, including custom
-roles, with its native model/steps intact. Hidden and primary-only agents are
-ineligible. To reintroduce an excluded role, select it with a fresh object such
-as `"code-reviewer": {}`; `"inherit"` is an error when no selected entry exists.
-Unknown roles and option fields are errors. Errors include their source and
-block delegation at that location until corrected; direct work remains possible.
+These are ordinary permission preferences, not higher-authority restrictions.
+Native session permissions and configuration policies still participate in the
+decision. Use `policies` for hard restrictions, such as approved providers:
+broader policies can prevent a child from re-enabling a denied resource.
 
-Only `model` (`"session"` or `provider/model#variant`) and `steps` are preferences.
-Role descriptions, instructions, modes, and permissions still come from native
-agent configuration. A fresh object does not merge previous preferences.
-An explicit subagent-tool model argument wins over the role preference; this is
-not a model lock. Denied providers remain denied. An unavailable model fails
-through native dispatch without automatic fallback.
+### Models and step limits
 
-The adapter reads **native ordered configuration entries**: ordinary global,
-direct-ancestor, then `.opencode`-ancestor ordering, followed by higher-priority
-native sources. Every `.opencode` document outranks every direct document.
-Provider policies have their separate, higher-authority enforcement rules.
-Use one config form consistently unless you intend the cross-form precedence.
-Symlink and file-URL package spellings resolve to the same installed directory.
+Consumer-owned native agent entries set explicit preferences:
 
-### Inspect, edit, and roll back
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "code-reviewer": { "model": "provider/model#variant", "steps": 12 }
+  }
+}
+```
 
-Ask the primary to call `delegation.status` (native tool name
-`delegation_status`). It reports selected roles, native/session/explicit model
-strategies, steps, source paths, and errors without provider credentials.
-The native `/api/agent` catalog still contains primary and maintenance roles;
-the outgoing subagent tool lists the effective selection and dispatch enforces it.
+Replace the example model with an available actual model. These fields merge
+with the shared role's description, instructions and permissions. A role without
+a configured model uses the calling session's model. An explicit subagent-tool
+model can override that preference; provider policy still applies.
 
-Edits and deletion refresh future requests/launches. Existing children keep their
-stored model; continuing an excluded child is denied even when a different,
-allowed role is supplied. Moves and external worktrees use the destination
-configuration. Old conversation text and already-loaded skills are retained;
-use a fresh session when switching workflows.
+Native configuration has no custom `"inherit"` or `"session"` preference values.
+Omitted fields inherit, and `{}` does not clear an ancestor's model or step
+limit. To return to session-model inheritance or unlimited steps, remove or move
+the ancestor setting to narrower scopes. Otherwise supply an explicit replacement.
+Shared role definitions therefore leave both fields unset.
 
-Removing a local declaration restores inheritance. Removing the adapter's
-registration restores native behavior. A required but excluded UI/security
-reviewer means **NOT VERIFIED**, never a substituted or inferred independent pass.
+### Configuration order and inspection
 
-### Editor schema
+OpenCode merges global configuration, direct ancestor documents far-to-near,
+then `.opencode` ancestor documents far-to-near, followed by higher-priority
+sources. Every `.opencode` document outranks every direct document. Use one form
+consistently for nested selections. Policies have their own reverse authority;
+see [native permissions](https://opencode.ai/docs/permissions) and
+[policy precedence](https://opencode.ai/docs/policies#precedence).
 
-`delegation/options.schema.json` is the versioned options schema used directly
-by runtime validation. `delegation/config.schema.json` extends the published
-OpenCode schema and validates plugin options for the installed `/delegation`
-package path. Associate that companion schema with `opencode.json(c)` in your
-editor. If the editor gives the root `$schema` precedence, set it to the local
-companion file URL; the companion still references `https://opencode.ai/config.json`.
-Adapt its package matcher when using a differently named package alias.
-The options schema's `$id` identifies its version. The companion omits `$id`
-so its relative options reference resolves to the installed sibling file.
+Use the published `$schema` shown above. Inspect sources and role definitions:
 
-An optional `$schema` inside the options object is accepted as an annotation,
-but nested annotations alone do not associate a schema in every editor.
-Native `{file:...}` substitution produces string content, so it is not used to
-transport an options object.
+```sh
+opencode api get /api/config
+opencode api get /api/agent
+```
 
-### Native runtime compatibility
+The agent catalog is not an effective launch allowlist. Check a current session's
+permission decision for a particular role (replace `SESSION_ID`):
 
-The packaged executable is `2.4.1-delegation.1`: nixpkgs OpenCode 2.4.1 with a
-small native backport in `plugins/delegation/native-config-reader.patch`.
-It exposes the runtime's own `ctx.config.get()` in both Effect and Promise
-plugins and canonicalizes local plugin identities while retaining their
-configured watch paths. It supports standalone execution without discovering
-or starting another service. The Nix override rejects an unreviewed base-version
-upgrade. Remove the backport once an upstream release supplies these capabilities.
-On an unpatched runtime, the adapter reports the missing capability and denies
-delegation rather than silently broadening access.
+```sh
+opencode api post /api/session/SESSION_ID/permission \
+  --data '{"action":"subagent","resources":["code-reviewer"]}'
+```
 
-Builds do not activate a host. After intentionally activating the new executable,
-restart the background service outside an active session as described below.
-Ordinary delegation-config edits do not require a restart.
+Edits/deletion refresh future operations; moves and external worktrees use their
+destination configuration. Native continuation authorizes the supplied role and
+can change an existing child's role, including when its old role is now excluded.
+Use a fresh child for a different assignment/role or after changing restrictions.
+Use a fresh primary session when switching workflows: old instructions and
+explicit session model selections are retained.
+
+A required but unavailable reviewer means **NOT VERIFIED**, rather than a
+substituted or inferred independent pass.
+
+### Migrate from the retired adapter
+
+Before activation, translate any consumer-owned registration of
+`~/.config/opencode/delegation`:
+
+1. Resolve its effective roles and model/step preferences across ancestors.
+2. Express each primary's selection as a native deny-all-plus-allowlist block.
+3. Move preferences to `agents.<role>.model` and `.steps`; handle inherited
+   scalar resets by relocating the parent setting as described above.
+4. Remove the old plugin entry and companion-schema association. Remove only
+   that entry when the configuration also registers other plugins.
+5. Replace references to `delegation_status`/`delegation.status` with native
+   configuration and permission inspection.
+
+The former empty role map becomes a deny-all permission rule, **not**
+`agents: {}`. The adapter's per-role inheritance/reset syntax, custom validation
+and previous-child-role check are retired.
+
+Home Manager removes its old managed plugin/schema links on activation. It does
+not rewrite consumer-owned project configurations. Back up files being migrated.
+After activation, restart the background service outside an active session and
+start fresh sessions. Ordinary configuration edits do not need a service restart.
+Rollback restores both the previous Nix generation and matching consumer configs.
 
 ## MCP scope
 
@@ -202,8 +204,8 @@ bounded packet and have only read, glob and grep permissions. `code-reviewer`
 and `security-reviewer` serve non-UI reviews. Missing evidence is **NOT VERIFIED**.
 Round budgets are workflow instructions, not monetary caps; native `steps`
 limits model turns per invocation. Subagents inherit the session model unless a
-consumer sets `agents.<role>.model` in native config or selects a delegation
-preference. Workflow reviewers must be in the effective available set.
+consumer sets `agents.<role>.model` in native config. Workflow reviewers must be
+permitted by the calling primary's native subagent permissions.
 
 Keep provider definitions, credentials and eligibility rules private. For
 example, a private **direct** `opencode.jsonc` at the work tree's parent can

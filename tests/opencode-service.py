@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runtime regression test for OpenCode 2.3's shared service; no provider calls.
+"""Runtime regression test for OpenCode's shared service; no provider calls.
 
-Requires opencode, git and nix-instantiate on PATH. Run from any directory.
+Requires opencode (or OPENCODE_BIN), git and nix-instantiate. Run from any directory.
 All configuration, credentials, state and service lifecycle commands are isolated.
 Policy denial blocks future skill activation; 2.3.0 retains already-loaded skill
 messages in active context. Explicit session model selection also survives moves
@@ -43,7 +43,7 @@ def eventually(check):
 class Fixture:
     def __init__(self, root):
         self.root = root
-        self.oc = shutil.which("opencode")
+        self.oc = os.environ.get("OPENCODE_BIN") or shutil.which("opencode")
         assert self.oc, "opencode is required"
         git = shutil.which("git")
         assert git, "git is required"
@@ -113,11 +113,9 @@ class Fixture:
             }
             for name in ("fixture-work", "fixture-local", "fixture-other")
         }
-        plugin = Path(os.environ.get("OPENCODE_DELEGATION_PLUGIN", str(SOURCE / "plugins/delegation"))).resolve()
-        assert (plugin / "dist/index.js").is_file(), "Build the delegation plugin first"
         write_json(self.config / "opencode.jsonc", {
             "agents": reviewers, "providers": providers,
-            "plugins": [str(plugin)],
+            "instructions": ["~/.config/opencode/presets/delegation.md"],
             "permissions": [{"action": "shell", "resource": "fixture-*", "effect": "allow"}],
         })
         shutil.copytree(SOURCE / "presets", self.config / "presets")

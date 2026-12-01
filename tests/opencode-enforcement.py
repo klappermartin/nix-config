@@ -92,7 +92,7 @@ def main():
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    oc = shutil.which("opencode")
+    oc = os.environ.get("OPENCODE_BIN") or shutil.which("opencode")
     nix = shutil.which("nix-instantiate")
     if not oc or not nix:
         raise SystemExit("opencode and nix-instantiate are required")
@@ -167,10 +167,6 @@ def main():
                             str(sentinel), str(audit)],
             }}},
         }
-        plugin = Path(os.environ.get("OPENCODE_DELEGATION_PLUGIN",
-                                    str(root / "darwin/home/programs/opencode/plugins/delegation"))).resolve()
-        assert (plugin / "dist/index.js").is_file(), "Build the delegation plugin first"
-        config["plugins"] = [str(plugin)]
         (cfg / "opencode.json").write_text(json.dumps(config))
         command("git", "init", "-q")
         server.calls = [

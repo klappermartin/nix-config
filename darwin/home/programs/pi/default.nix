@@ -18,6 +18,7 @@ let
     projectConfig = ".pi/lsp.json";
   };
   json = pkgs.formats.json { };
+  mcp = import ../ai-tools/mcp.nix { inherit lib; };
   sharedSkills = import ../ai-tools/skills.nix inputs.oss-ref;
   skills = sharedSkills // {
     delegation = ./skills/delegation;
@@ -47,7 +48,12 @@ in
       ];
       settings.packages = [ "${cfg.configDir}/local-packages/workflows" ];
     };
-    workstation.pi.mcpServers = import ./mcp.nix { inherit lib tools lspTools; };
+    workstation.pi.mcpServers = mcp.toPi (
+      mcp.base {
+        inherit (tools) codegraph;
+        inherit lspTools;
+      }
+    );
     home.file =
       lib.mapAttrs' (
         name: source:

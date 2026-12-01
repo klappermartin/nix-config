@@ -13,6 +13,7 @@ let
     firefoxPackage = config.programs.firefox.package;
   };
   inherit (tools) codegraph firefoxMcp;
+  mcp = import ../ai-tools/mcp.nix { inherit lib; };
   sharedSkills = import ../ai-tools/skills.nix inputs.oss-ref;
 
   # Use stock OpenCode and supply project-opt-in MCP executables.
@@ -44,41 +45,7 @@ in
       agents = import ./agents/reviewers.nix;
       plugins = [ anthropicAuthPluginV2 ];
       instructions = [ "${opencodeConfigDirectory}/presets/delegation.md" ];
-      mcp.servers = {
-        codegraph = {
-          type = "local";
-          command = [
-            (lib.getExe codegraph)
-            "serve"
-            "--mcp"
-          ];
-        };
-        context7 = {
-          type = "remote";
-          url = "https://mcp.context7.com/mcp";
-        };
-        linear = {
-          type = "remote";
-          url = "https://mcp.linear.app/mcp";
-          oauth = { };
-        };
-        figma = {
-          type = "remote";
-          url = "http://127.0.0.1:3845/mcp";
-        };
-        grep_app = {
-          type = "remote";
-          url = "https://mcp.grep.app";
-        };
-        lsp = {
-          type = "local";
-          command = [ (lib.getExe lspTools) ];
-        };
-        websearch = {
-          type = "remote";
-          url = "https://mcp.exa.ai/mcp?tools=web_search_exa";
-        };
-      };
+      mcp.servers = mcp.toOpenCode (mcp.base { inherit codegraph lspTools; });
     };
     agents.librarian = ./agents/librarian.md;
     skills = sharedSkills // {

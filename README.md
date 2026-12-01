@@ -102,7 +102,7 @@ separate platform/OS composition, not an M-series chip-name conditional.
 - `darwin/home/sketchybar/` - Status bar Lua configuration
 - `darwin/home/programs/opencode/` - OpenCode packages and global configuration
 - `darwin/home/programs/pi/` - Stock Pi, native Home Manager configuration and workflow/provider-policy extension
-- `darwin/home/programs/ai-tools/` - Shared Codegraph, Firefox MCP and patched LSP wrappers
+- `darwin/home/programs/ai-tools/` - Shared skills, reviewer prompts, MCP inventory and executable wrappers for OpenCode and Pi
 
 Each host selects optional system modules in `default.nix` and user modules in
 `home.nix`. Add a feature as an importable module and opt in explicitly; use a

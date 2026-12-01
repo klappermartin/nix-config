@@ -4,12 +4,11 @@
   pkgs,
   ...
 }:
+let
+  mcp = import ../../../darwin/home/programs/ai-tools/mcp.nix { inherit lib; };
+in
 {
-  workstation.pi.mcpServers = {
-    figma.enabled = false;
-    linear.enabled = false;
-    codebase_memory.command = lib.getExe pkgs.codebase-memory-mcp;
-  };
+  workstation.pi.mcpServers = mcp.toPi (mcp.company pkgs.codebase-memory-mcp);
   home.file."${config.programs.pi-coding-agent.configDir}/provider-policy.json".text =
     builtins.toJSON
       {

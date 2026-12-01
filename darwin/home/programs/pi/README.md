@@ -37,7 +37,7 @@ settings, sessions, credentials or trust.
 
 ## Native MCP, models and LSP
 
-`mcp.nix` defines Codegraph, Context7, Linear, Figma, grep.app, LSP and Exa.
+The [shared MCP inventory](../ai-tools/mcp.nix) defines Codegraph, Context7, Linear, Figma, grep.app, LSP and Exa.
 The company module disables Linear/Figma with Pi's `enabled = false` and adds
 Codebase Memory. Native Pi uses Streamable HTTP, not legacy SSE.
 

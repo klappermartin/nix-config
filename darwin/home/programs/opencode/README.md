@@ -142,9 +142,12 @@ Rollback restores both the previous Nix generation and matching consumer configs
 
 | Scope | Servers |
 | --- | --- |
-| Global | Codebase Memory, Codegraph, Context7, grep.app, LSP, Exa web search, Linear, local Figma |
+| Global on both Macs | Codegraph, Context7, grep.app, LSP, Exa web search |
+| Personal M2 | Linear, local Figma |
+| Company M5 | Codebase Memory; Linear and Figma disabled |
 | Installed, enabled only by projects | `mcp-nixos`, `firefox-devtools-mcp` |
 
+The [shared inventory](../ai-tools/mcp.nix) renders these entries for each client.
 Installing a server does not enable it. Global configuration lives in
 `~/.config/opencode/opencode.json`; project connections belong in the project's
 `.opencode/opencode.json` or `opencode.jsonc`. OpenCode applies the configuration

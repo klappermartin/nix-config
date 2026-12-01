@@ -1,18 +1,8 @@
 { lib, pkgs, ... }:
+let
+  mcp = import ../../../darwin/home/programs/ai-tools/mcp.nix { inherit lib; };
+in
 {
   home.packages = [ pkgs.codebase-memory-mcp ];
-
-  programs.opencode = {
-    settings.mcp.servers = {
-      # Keep the externally approved research MCPs from the shared module, but
-      # do not expose personal work integrations on the company device.
-      figma.disabled = true;
-      linear.disabled = true;
-
-      codebase_memory = {
-        type = "local";
-        command = [ (lib.getExe pkgs.codebase-memory-mcp) ];
-      };
-    };
-  };
+  programs.opencode.settings.mcp.servers = mcp.toOpenCode (mcp.company pkgs.codebase-memory-mcp);
 }

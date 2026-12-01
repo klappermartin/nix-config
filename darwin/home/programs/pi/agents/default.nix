@@ -1,6 +1,6 @@
 { lib }:
 let
-  reviewers = import ../../opencode/agents/reviewers.nix;
+  reviewers = import ../../ai-tools/reviewers.nix;
   readTools = [
     "read"
     "grep"
@@ -9,8 +9,7 @@ let
   ];
 in
 lib.mapAttrs (_: role: {
-  inherit (role) description;
-  system = role.system;
+  inherit (role) description system;
   tools = readTools;
   mcp = false;
   reviewer = true;

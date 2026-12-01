@@ -9,16 +9,25 @@
   oss-references-home-manager = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.home-manager;
 
   opencode-config =
+    let
+      home = self.darwinConfigurations.mb-pro-m5.config.home-manager.users."martin.klapper";
+      inherit (home.programs.opencode) settings;
+      definitions = builtins.attrValues settings.agents ++ builtins.attrValues (settings.commands or { });
+      markdown = pkgs.lib.filterAttrs (
+        path: _: builtins.match "opencode/(agents|commands)/.*\\.md" path != null
+      ) home.xdg.configFile;
+    in
+    assert (settings.model or null) == null;
+    assert builtins.all (entry: (entry.model or null) == null) definitions;
     pkgs.runCommand "opencode-config-tests"
       {
-        nativeBuildInputs = with pkgs; [
-          bash
-          gnugrep
-          jq
-        ];
+        nativeBuildInputs = [ pkgs.jq ];
+        presets = home.xdg.configFile."opencode/presets".source;
       }
       ''
-        bash ${./tests/opencode-config.sh} ${./.}
+        bash ${./tests/opencode-config.sh} "$presets" ${
+          pkgs.lib.escapeShellArgs (pkgs.lib.mapAttrsToList (_: file: "${file.source}") markdown)
+        }
         touch "$out"
       '';
 

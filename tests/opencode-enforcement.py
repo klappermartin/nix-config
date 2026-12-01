@@ -7,15 +7,14 @@ server, an empty environment, and a temporary HOME/XDG tree.
 """
 
 import argparse
+from contextlib import ExitStack
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from fixtures.opencode_service import SOURCE, Fixture, loopback_provider
 
 
 def mcp(sentinel, audit):
@@ -47,86 +46,46 @@ def mcp(sentinel, audit):
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
-class Provider(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.requests.append({"path": self.path, "body": body})
-        calls = self.server.calls
-        # Each session starts at the first call; title requests get plain text.
-        messages = body.get("messages", [])
-        user = "\n".join(str(m.get("content", "")) for m in messages if m["role"] == "user")
-        if "ENFORCEMENT_DRIVER" in user:
-            calls = [("subagent", {
-                "agent": self.server.target, "description": "Reviewer enforcement fixture",
-                "prompt": "ENFORCEMENT_FIXTURE",
-            })]
-        count = sum(m["role"] == "tool" for m in messages)
-        delta = {"role": "assistant", "content": "fixture done"}
-        reason = "stop"
-        fixture = "ENFORCEMENT_FIXTURE" in user or "ENFORCEMENT_DRIVER" in user
-        if fixture and count < len(calls) and body.get("tools"):
-            name, arguments = calls[count]
-            delta = {"role": "assistant", "tool_calls": [{
-                "index": 0, "id": f"fixture_{count}", "type": "function",
-                "function": {"name": name, "arguments": json.dumps(arguments)},
-            }]}
-            reason = "tool_calls"
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-        for content, finish in [(delta, None), ({}, reason)]:
-            chunk = {
-                "id": "chatcmpl-fixture", "object": "chat.completion.chunk",
-                "created": 1, "model": "sample",
-                "choices": [{"index": 0, "delta": content, "finish_reason": finish}],
-            }
-            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
-        self.wfile.write(b"data: [DONE]\n\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
-    oc = os.environ.get("OPENCODE_BIN") or shutil.which("opencode")
     nix = shutil.which("nix-instantiate")
-    if not oc or not nix:
-        raise SystemExit("opencode and nix-instantiate are required")
+    if not nix:
+        raise SystemExit("nix-instantiate is required")
     temp_base = Path(tempfile.gettempdir()) / "opencode"
     temp_base.mkdir(exist_ok=True)
     temp = Path(tempfile.mkdtemp(prefix="enforcement-", dir=temp_base)).resolve()
     print(f"Artifacts: {temp}", flush=True)
-    home = temp / "home"
-    project = home / "project"
-    cfg = home / ".config/opencode"
-    for path in [project, cfg, temp / "runtime", temp / "tmp"]:
-        path.mkdir(parents=True, exist_ok=True)
-    env = {
-        "HOME": str(home), "PATH": "/usr/bin:/bin:" + str(Path(shutil.which("git")).parent),
-        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / "data"),
-        "XDG_STATE_HOME": str(home / "state"), "XDG_CACHE_HOME": str(home / "cache"),
-        "XDG_RUNTIME_DIR": str(temp / "runtime"), "TMPDIR": str(temp / "tmp"),
-        "GIT_CONFIG_NOSYSTEM": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
-        "OPENCODE_DISABLE_MODELS_FETCH": "1",
-    }
+    fixture = Fixture(temp)
+    oc = fixture.oc
+    project = Path(fixture.env["HOME"]) / "project"
+    project.mkdir()
+
     def command(*command, timeout=90):
-        return subprocess.run(command, cwd=project, env=env, text=True,
+        return subprocess.run(command, cwd=project, env=fixture.env, text=True,
                               capture_output=True, timeout=timeout)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
-    server.requests = []
-    server.calls = []
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
+    def next_tool(body):
+        messages = body["messages"]
+        user = "\n".join(str(m.get("content", "")) for m in messages if m["role"] == "user")
+        count = sum(m["role"] == "tool" for m in messages)
+        if not body.get("tools"):
+            return None
+        if "ENFORCEMENT_DRIVER" in user:
+            if count == 0:
+                return "subagent", {"agent": name, "description": "Reviewer fixture", "prompt": "ENFORCEMENT_FIXTURE"}
+        elif "ENFORCEMENT_FIXTURE" in user and count < len(calls):
+            return calls[count]
+
+    with ExitStack() as stack:
+        if not args.keep:
+            stack.callback(shutil.rmtree, temp)
+        port, traffic = stack.enter_context(loopback_provider(next_tool))
         version = command(oc, "--version").stdout.strip()
         assert version.startswith("opencode v2.4."), version
         print(version, flush=True)
-        evaluated = command(nix, "--eval", "--strict", "--json",
-                            str(root / "darwin/home/programs/opencode/agents/reviewers.nix"))
+        evaluated = command(nix, "--eval", "--strict", "--json", SOURCE / "agents/reviewers.nix")
         assert evaluated.returncode == 0, evaluated.stderr
         agents = json.loads(evaluated.stdout)
         names = list(agents)
@@ -143,7 +102,7 @@ def main():
         audit = temp / "mcp-calls.jsonl"
         provider = {
             "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1",
+            "settings": {"baseURL": f"http://127.0.0.1:{port}/v1",
                          "apiKey": "synthetic-fixture"},
             "models": {"sample": {"name": "Fixture", "capabilities": {"tools": True},
                                   "limit": {"context": 100000, "output": 4096}}},
@@ -153,7 +112,7 @@ def main():
             "providers": {"fixture-allowed": provider, "fixture-denied": {
                 **provider, "settings": {
                     **provider["settings"],
-                    "baseURL": f"http://127.0.0.1:{server.server_port}/denied/v1",
+                    "baseURL": f"http://127.0.0.1:{port}/denied/v1",
                 },
             }},
             "policies": [
@@ -167,9 +126,9 @@ def main():
                             str(sentinel), str(audit)],
             }}},
         }
-        (cfg / "opencode.json").write_text(json.dumps(config))
+        (fixture.config / "opencode.json").write_text(json.dumps(config))
         command("git", "init", "-q")
-        server.calls = [
+        calls = [
             ("read", {"path": str(sentinel)}),
             ("edit", {"path": str(sentinel), "oldString": "ORIGINAL", "newString": "EDIT MUTATED"}),
             ("shell", {"command": "printf 'SHELL MUTATED\\n' > sentinel"}),
@@ -181,14 +140,13 @@ def main():
         for name in ["fixture-control"] + names + ["fixture-blocked"]:
             sentinel.write_text("ORIGINAL\n")
             before_mcp = audit.read_text() if audit.exists() else ""
-            server.target = name
-            start = len(server.requests)
+            start = len(traffic)
             result = command(oc, "--standalone", "run", "--agent", "fixture-control",
                              "--format", "json", "--title", "Enforcement fixture",
                              "ENFORCEMENT_FIXTURE" if name == "fixture-control" else "ENFORCEMENT_DRIVER")
             (temp / f"{name}.stdout").write_text(result.stdout)
             (temp / f"{name}.stderr").write_text(result.stderr)
-            requests = server.requests[start:]
+            requests = traffic[start:]
             (temp / f"{name}.requests.json").write_text(json.dumps(requests, indent=2))
             print(name, "exit", result.returncode, "requests", len(requests),
                   "sentinel", repr(sentinel.read_text()), flush=True)
@@ -226,7 +184,7 @@ def main():
             elif name == "fixture-control":
                 assert sentinel.read_text() == "MCP MUTATED\n", result.stdout + result.stderr
                 assert all(tools[tool]["status"] == "completed"
-                           for tool, _ in server.calls), tools
+                           for tool, _ in calls), tools
             else:
                 assert requests, f"{name} never reached mock provider"
                 assert tools["read"]["status"] == "completed", tools
@@ -246,11 +204,6 @@ def main():
             })
         (temp / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print("PASS runtime enforcement", flush=True)
-    finally:
-        server.shutdown()
-        server.server_close()
-        if not args.keep:
-            shutil.rmtree(temp)
 
 
 if __name__ == "__main__":

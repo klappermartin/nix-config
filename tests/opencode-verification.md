@@ -15,8 +15,10 @@ The first exercises both shipped presets in nested directories and an external
 worktree. The second uses a loopback provider: a control can mutate files and
 call MCP; the five deployed reviewers cannot. Neither needs real credentials.
 
-For changes affecting native child permissions run `python3 tests/opencode-delegation.py --keep`.
-This starts an isolated service; it does not restart the user's service.
+For changes affecting native child permissions run `python3 tests/opencode-delegation.py`.
+It launches a shipped reviewer in an isolated service, revokes permission, and
+checks that trying to resume it creates neither a child nor a provider request
+from the revoked child. Add `--keep` to retain the messages and provider traffic.
 On stock 2.4.1 an unchanged fixture intermittently returned `allow` for an
 expected `deny` on initial inspection. Keep the artifacts if it recurs. This
 observation alone does not establish that a disallowed child ran.

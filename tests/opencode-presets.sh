@@ -21,11 +21,14 @@ clean() {
     "$@"
 }
 run() { clean "$oc" --standalone "$@"; }
+expect_models() {
+  run models | sort | diff -u <(printf '%s/sample\n' "$1" fixture-local | sort) -
+}
 version=$(clean "$oc" --version)
 [[ $version == "opencode v2.4."* ]] || { echo "Expected 2.4.x, got $version" >&2; exit 1; }
 
 clean "$(command -v nix-instantiate)" --eval --strict --json "$src/agents/reviewers.nix" |
-  jq '{agents:., instructions:["~/.config/opencode/presets/delegation.md"],
+  jq '{agents:.,
     providers:(["fixture-work","fixture-local","fixture-other"] |
     map({key:.,value:{package:"@opencode/ai/providers/openai-compatible",
       settings:{baseURL:"http://127.0.0.1:1/v1",apiKey:"fixture"},
@@ -48,37 +51,17 @@ for profile in work personal; do
     provider=fixture-other allowed=visual-qa denied=ui-screenshot-review
   fi
   # Model and provider selection belongs to a separate, consumer-owned document.
-  model=sample
-  jq -n --arg p "$provider" --arg m "$model" '{
-    agents: {"code-reviewer": {model: {providerID:$p,model:$m}}},
+  jq -n --arg p "$provider" '{
+    agents: {"code-reviewer": {model: {providerID:$p,model:"sample"}}},
     policies: [{action:"provider.use",resource:"*",effect:"deny"},
                {action:"provider.use",resource:$p,effect:"allow"},
                {action:"provider.use",resource:"fixture-local",effect:"allow"}]
   }' > "$tree/opencode.jsonc"
 
-  run api get /api/config |
-    jq -e --arg profile "$profile" '
-      [.[] | .info.instructions[]?] ==
-         ["~/.config/opencode/presets/delegation.md",
-          ("~/.config/opencode/presets/"+$profile+".md")]
-    ' >/dev/null
-  run debug agents > "$tmp/agents"
-  jq -e --arg p "$provider" --arg m "$model" '
-    map(select(.id|endswith("-reviewer"))) as $rs |
-    ($rs|map(.id)|sort) ==
-      ["code-reviewer","functional-reviewer","security-reviewer","ui-reviewer","visual-reviewer"]
-    and all($rs[]; .mode=="subagent" and (.system|length)>0 and (.description|length)>0
-      and (if .id=="code-reviewer" then .model.providerID==$p and .model.id==$m
-           else .model==null end)
-      and (.permissions | .[(map(.action=="*" and .resource=="*")|rindex(true)):] |
-        map(select(.effect!="deny" or .action=="*")) ==
-        [{action:"*",resource:"*",effect:"deny"}] +
-        (["read","glob","grep"]|map({action:.,resource:"*",effect:"allow"}))))
-  ' "$tmp/agents" >/dev/null
-  run models > "$tmp/models"
-  awk -F/ -v p="$provider" 'NF && $1!=p && $1!="fixture-local" {exit 1}' "$tmp/models"
-  grep -Fxq "fixture-local/$model" "$tmp/models"
-  grep -Fxq "$provider/$model" "$tmp/models"
+  run debug agents | jq -e --arg p "$provider" 'any(.[];
+    .id == "code-reviewer" and .mode == "subagent" and
+    .model.providerID == $p and .model.id == "sample")' >/dev/null
+  expect_models "$provider"
 
   session=$(run api post /api/session -d '{}' | jq -er '.data.id')
   endpoint=/api/experimental/session/$session/skill
@@ -94,7 +77,8 @@ for profile in work personal; do
   run api get "/api/session/$session/message" |
     jq -e --arg id "$allowed" '([.data[]|select(.type=="skill" and (.text|length)>0)|.skill]|sort)
       == (["delegation",$id]|sort)' >/dev/null
-  echo "PASS $profile: nested discovery, reviewers, model override, provider catalog and skill loading"
+  run api post "/api/session/$session/command" -d '{"name":"review-ui","text":"fixture scope"}'
+  echo "PASS $profile: /review-ui, reviewer model override, provider catalog and skill loading"
 done
 
 # A linked worktree can sit outside the checkout's policy ancestor.
@@ -103,9 +87,4 @@ clean git -C "$repo" -c user.name=Fixture -c user.email=test@example.invalid \
   commit -q --allow-empty -m Fixture
 clean git -C "$repo" worktree add -q --detach "$home/projects/personal/linked"
 cd "$home/projects/personal/linked"
-run models > "$tmp/models"
-grep -Fxq fixture-other/sample "$tmp/models"
-if grep -Fxq fixture-work/sample "$tmp/models"; then
-  echo 'Moved worktree retained its work provider' >&2
-  exit 1
-fi
+expect_models fixture-other

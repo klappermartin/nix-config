@@ -1,8 +1,9 @@
 # Pi workstation setup
 
 Home Manager installs stock nixpkgs Pi (verified with **1.6.1**) and a Nix-built
-workflow extension that enforces directory provider policy. **Rollout is pending**:
-see [verification](../../../../tests/pi-verification.md).
+workflow extension that enforces directory provider policy. **On-host acceptance
+is incomplete**: the M5 has the candidate active; see the
+[host checks and remaining steps](../../../../tests/pi-verification.md#remaining-acceptance-and-rollout).
 Both clients remain installed during coexistence.
 
 ## Ownership
@@ -269,10 +270,10 @@ and privately back up the existing `~/.pi` directory with restrictive permission
 Record the current system generation and backup location outside this repository.
 Inspect any existing static-file collisions; adopt them deliberately.
 
-Activate **personal `mb-pro` first on that machine**, complete its smoke tests and
-normal-use coexistence, then activate company `mb-pro-m5` with its private policy.
-Use `sudo darwin-rebuild switch --flake .#HOST` only for the actual host.
-Both builds passing does not authorize switching the other host's profile here.
+On the personal `mb-pro`, check the active output before switching; if needed,
+use the [user-build activation steps](../../../../README.md#initial-setup) there.
+On the M5 the private work policy and local model were checked; the approved
+remote model still needs configuration and a live smoke check.
 
 For recovery, switch the known-good explicit-host configuration, stop Pi, and
 restore affected mutable files from the private backup while retaining newer

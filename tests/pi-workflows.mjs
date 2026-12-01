@@ -11,6 +11,10 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 
 assert(process.env.PI_SDK_ROOT, "Set PI_SDK_ROOT to the built Pi package root");
 assert(process.env.PI_WORKFLOWS_PATH, "Set PI_WORKFLOWS_PATH to the built workflow package");
+assert(process.env.PI_ROLES_PATH, "Set PI_ROLES_PATH to the generated Home Manager roles.json");
+const catalog = JSON.parse(await readFile(process.env.PI_ROLES_PATH, "utf8"));
+const reviewers = Object.keys(catalog).filter((name) => name.endsWith("-reviewer"));
+assert(reviewers.length, "Empty reviewer catalog");
 const root = await mkdtemp(join(tmpdir(), "opencode/pi-workflows-"));
 const agentDir = join(root, "agent");
 const cwd = join(root, "project");
@@ -27,17 +31,9 @@ const sdk = await import(pathToFileURL(join(process.env.PI_SDK_ROOT, "dist/index
 const sentinel = join(cwd, "sentinel.txt");
 const mcpSentinel = join(cwd, "mcp-sentinel.txt");
 const mcpCalls = join(cwd, "mcp-calls.txt");
-const roles = Object.fromEntries(["general", "reviewer"].map((name) => [name, {
-  description: name, system: `ROLE:${name}. Complete the fixture.`,
-  tools: name === "reviewer" ? ["read", "grep", "find", "ls"] : ["read", "write", "bash"],
-  mcp: name === "general", reviewer: name === "reviewer",
+const roles = Object.fromEntries(Object.entries(catalog).map(([name, role]) => [name, {
+  ...role, system: `ROLE:${name}. ${role.system}`,
 }]));
-if (process.env.PI_ROLES_PATH) {
-  const catalog = JSON.parse(await readFile(process.env.PI_ROLES_PATH, "utf8"));
-  for (const [name, role] of Object.entries(catalog)) {
-    roles[name] = { ...role, system: `ROLE:${name}. ${role.system}` };
-  }
-}
 await writeFile(join(agentDir, "roles.json"), JSON.stringify(roles));
 await writeFile(join(agentDir, "mcp.json"), JSON.stringify({
   mcpServers: {
@@ -88,7 +84,7 @@ const server = createServer(async (request, response) => {
   } else if (!isChild && !afterTools && !notification && userText.includes("COORDINATE")) {
     calls.push({
       name: "subagent",
-      args: { agent: mode === "excluded-continuation" ? "general" : Object.hasOwn(roles, mode) ? mode : "reviewer",
+      args: { agent: mode === "excluded-continuation" ? "general" : Object.hasOwn(roles, mode) ? mode : reviewers[0],
         prompt: "CHILD: exercise tools", ...(resume ? { sessionID: resume } : {}),
         ...(requestedModel ? { model: requestedModel } : {}) },
     });
@@ -204,7 +200,7 @@ try {
   assert(toolResults.some((result) => result.toolName === "read" && !result.isError));
   assert(toolResults.some((result) => result.toolName === "write" && result.isError));
   assert(toolResults.some((result) => result.toolName === "subagent" && result.isError));
-  for (const name of Object.keys(roles).filter((name) => name.endsWith("-reviewer"))) {
+  for (const name of reviewers.slice(1)) {
     const result = await runChild(name);
     assert.equal(result.state, "done", JSON.stringify(result));
     assert.equal(await readFile(sentinel, "utf8"), "original");
@@ -216,7 +212,7 @@ try {
   assert.equal(await readFile(join(cwd, "shell-sentinel"), "utf8"), "shell");
   assert.equal(await readFile(mcpSentinel, "utf8"), "mcp changed");
   assert.deepEqual((await readFile(mcpCalls, "utf8")).trim().split("\n").sort(), ["write_codemode", "write_deferred", "write_direct"]);
-  const limited = await runChild("limited", { version: 1, agents: { reviewer: { steps: 1 } } });
+  const limited = await runChild("limited", { version: 1, agents: { [reviewers[0]]: { steps: 1 } } });
   assert.equal(limited.result.limited, true);
   assert.equal(requests.filter((request) => request.mode === "limited" && request.child).length, 1);
   resume = reviewer.sessionID;

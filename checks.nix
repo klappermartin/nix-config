@@ -5,7 +5,7 @@
   self,
 }:
 {
-  oss-references = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.python;
+  oss-references = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.typescript;
   oss-references-home-manager = inputs.oss-ref.checks.${pkgs.stdenv.hostPlatform.system}.home-manager;
 
   opencode-config =

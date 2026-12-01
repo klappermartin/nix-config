@@ -16,8 +16,8 @@
     };
 
     oss-ref = {
-      # Private, unreleased pin; HTTPS uses the user's Git credential helper.
-      url = "git+https://github.com/klappermartin/oss-ref.git?ref=main&rev=b99778274294d5249643635f7554ba198808b533";
+      # Track main via flake.lock; HTTPS uses the user's Git credential helper.
+      url = "git+https://github.com/klappermartin/oss-ref.git?ref=main";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };

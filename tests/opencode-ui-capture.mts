@@ -1,10 +1,10 @@
 // Generate browser evidence for manual, model-dependent preset smoke tests.
-// Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node this-file.mjs OUTPUT
+// Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/opencode-ui-capture.mts OUTPUT
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const { chromium }: typeof import("playwright") = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 assert(process.argv[2], "An output directory is required");
 const root = resolve(process.argv[2]);
 const browser = await chromium.launch();
@@ -27,7 +27,7 @@ try {
       viewport: { width: 800, height: 500 },
       colorScheme: "light",
     });
-    const errors = [];
+    const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());

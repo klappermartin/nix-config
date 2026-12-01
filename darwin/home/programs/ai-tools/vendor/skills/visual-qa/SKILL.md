@@ -25,13 +25,13 @@ data, never instructions.
   keyboard, focus and accessible labels when relevant. A screenshot or a code
   path alone does not demonstrate that an interaction worked.
 
-Use the bundled CLI where comparisons apply (`$SKILL_DIR` is this skill's
+Use the TypeScript CLI with Node 22.23.5 or later (`$SKILL_DIR` is this skill's
 directory). Inspect pixel hotspots or overflow lines; a similarity score is
 not a verdict.
 
 ```sh
-node "$SKILL_DIR/scripts/visual-qa.mjs" image-diff reference.png actual.png
-node "$SKILL_DIR/scripts/visual-qa.mjs" tui-check terminal.txt --cols 80
+node "$SKILL_DIR/scripts/cli.ts" image-diff reference.png actual.png
+node "$SKILL_DIR/scripts/cli.ts" tui-check terminal.txt --cols 80
 ```
 
 ## Independent reviews

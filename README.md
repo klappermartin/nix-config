@@ -127,6 +127,9 @@ certified portable and should be extracted individually when needed.
 
 ## Maintenance
 
+Use TypeScript (`.ts` or `.mts`) for Node tooling and fixtures. Keep generated
+JavaScript in Nix build outputs rather than checking it into the repository.
+
 ```sh
 nix flake check --no-build --no-write-lock-file
 nix build --no-link --no-write-lock-file .#darwinConfigurations.mb-pro.system

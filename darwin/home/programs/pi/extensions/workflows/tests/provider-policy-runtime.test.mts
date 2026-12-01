@@ -10,7 +10,7 @@ test("reload reuses the guard; a runtime with ambiguous ownership denies both sc
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const agentDir = join(cwd, "agent");
   mkdirSync(agentDir);
-  const runtime = { async prepareRequest() { return this; } };
+  const runtime = { async prepareRequest(_model: { provider: string }) { return this; } };
   installProviderPolicyGuard(runtime, { cwd, agentDir });
   const guarded = runtime.prepareRequest;
   installProviderPolicyGuard(runtime, { cwd, agentDir });
@@ -25,7 +25,7 @@ test("reload reuses the guard; a runtime with ambiguous ownership denies both sc
 test("an unresolvable rebind cannot keep sending under the previous policy", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "pi-guard-rebind-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const runtime = { async prepareRequest() { return "sent"; } };
+  const runtime = { async prepareRequest(_model: { provider: string }) { return "sent"; } };
   installProviderPolicyGuard(runtime, { cwd, agentDir: cwd });
   assert.throws(() => installProviderPolicyGuard(runtime, { cwd: join(cwd, "gone"), agentDir: cwd }), /binding failed/);
   await assert.rejects(runtime.prepareRequest({ provider: "fixture" }), /binding failed/);

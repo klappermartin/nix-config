@@ -7,7 +7,7 @@ const tools = ["write_direct", "write_codemode", "write_deferred"].map((name) =>
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 }));
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const message = JSON.parse(line);
+  const message: { id?: number | string; method: string; params: { protocolVersion: string; name: string } } = JSON.parse(line);
   if (message.id === undefined) return;
   let result;
   if (message.method === "initialize") {

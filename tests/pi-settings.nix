@@ -47,6 +47,6 @@ pkgs.runCommand "pi-native-settings-test"
     PI_MERGE_SECOND = script second;
   }
   ''
-    node ${./pi-settings.mjs}
+    node ${./pi-settings.mts}
     touch "$out"
   ''

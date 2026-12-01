@@ -35,7 +35,7 @@
         LSP_TOOLS_MCP_PROJECT_CONFIG = projectConfig;
       };
       text = ''
-        exec ${pkgs.nodejs_22}/bin/node ${./vendor/lsp-tools-mcp/cli.mjs} "$@"
+        exec ${pkgs.nodejs_22}/bin/node ${pkgs.callPackage ./vendor/lsp-tools-mcp/package.nix { }} "$@"
       '';
     };
 }

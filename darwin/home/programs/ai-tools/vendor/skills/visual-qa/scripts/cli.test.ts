@@ -55,7 +55,7 @@ describe("run dispatch", () => {
 })
 
 describe("cli entry", () => {
-	test("#given the Node bundle is spawned for image-diff without Bun on PATH #when it runs #then it prints JSON and exits zero", () => {
+	test("Node runs the TypeScript image-diff command without Bun on PATH", () => {
 		// given
 		const dir = tempDir()
 		const reference = join(dir, "reference.png")
@@ -66,7 +66,7 @@ describe("cli entry", () => {
 		if (nodePath === null) throw new Error("node not found on PATH")
 		// when
 		const proc = Bun.spawnSync({
-			cmd: [nodePath, join(import.meta.dir, "visual-qa.mjs"), "image-diff", reference, actual],
+			cmd: [nodePath, join(import.meta.dir, "cli.ts"), "image-diff", reference, actual],
 			env: { ...process.env, PATH: "/usr/bin:/bin" },
 		})
 		// then

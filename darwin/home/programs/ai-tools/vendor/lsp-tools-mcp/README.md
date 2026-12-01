@@ -8,20 +8,18 @@
 - Entry: `packages/lsp-tools-mcp/src/cli.ts`.
 - Runtime source: `packages/lsp-core/src/lsp/`.
 - Local source changes and regressions: `open-document-sync.patch`.
-- Build: Bun **1.3.12**, Node **22.23.5**, npm **10.9.9**, package-lock dependencies.
+- Bundler: Bun **1.3.12**. The original qualification used Node **22.23.5** and npm **10.9.9**.
 - Original bundle SHA-256:
   `3ed3b394de2eee8fa38b7cad9134ee93b8a650a821c346356f1d742c19aa5923`.
-- Patched `cli.mjs` SHA-256:
+- Deployed bundle SHA-256 (checked by Nix):
    `8e6e55d1fed10fbb2c60729f64863ac040b7af878e83976f7d0aac2bacb8cc80`.
 - Patch SHA-256:
    `8ede77110eab06aa146298e796308c639de7cf5d4516835250076ac38fdab70d`.
 
 The unpatched source build matched the original npm snapshot byte-for-byte.
 A second clean checkout plus this patch reproduced the patched bundle
-byte-for-byte. Bun 1.4.4 produces different output; use the recorded version.
-The existing LICENSE remains with the snapshot. This directory is shared by
-OpenCode and Pi; each wrapper supplies its own configuration paths. The bundle
-and patch bytes are unchanged by the move from OpenCode's vendor directory.
+byte-for-byte. The Nix build pins that same bundler and verifies the output.
+OpenCode and Pi share the derivation; each wrapper supplies its own configuration paths.
 
 ## Behavior
 
@@ -99,16 +97,13 @@ Detailed evidence is in the sibling `agent-code-understanding-spike` project:
 
 ## Rebuild
 
-With the recorded Bun version on PATH, from this directory:
+From the flake root on either Mac:
 
 ```sh
-python3 rebuild.py /absolute/path/to/new-cli.mjs
+nix build --no-link --print-out-paths .#lsp-tools-bundle
 ```
 
-The script fetches the pinned public source, installs lockfile dependencies
-without install hooks, verifies the unpatched build hash, applies the adjacent
-source patch, and builds a new output. It refuses to overwrite an existing file.
-Compare its printed hash with the value above before updating the snapshot.
-
-This is a maintenance-time operation. The deployed bundle imports Node built-ins
-only and does not fetch or build anything at runtime.
+[`package.nix`](package.nix) fetches the pinned TypeScript source and Bun by hash,
+applies the adjacent patch, and links the two upstream workspace libraries.
+No npm install is needed. The generated module lives in the Nix store and imports
+only Node built-ins; the deployed server does not fetch or build at runtime.

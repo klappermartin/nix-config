@@ -10,7 +10,7 @@ Original archive: <https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-
 
 | Local path | Original path | License |
 | --- | --- | --- |
-| `lsp-tools-mcp/cli.mjs` | `packages/lsp-tools-mcp/dist/cli.js` | MIT; retained alongside the shared bundle |
+| `lsp-tools-mcp/` | `packages/lsp-tools-mcp/src/cli.ts` and its workspace libraries | MIT; retained alongside the Nix recipe and patch |
 | `skills/ast-grep/` | `packages/shared-skills/skills/ast-grep/` | MIT; retained in its `LICENSE` |
 | `skills/data-scientist/` | `packages/shared-skills/skills/data-scientist/` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
 | `skills/eval-integrity/` | `packages/shared-skills/skills/eval-integrity/` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
@@ -20,10 +20,8 @@ Original archive: <https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-
 | `skills/security-review/` | local adaptation of upstream `security-review` at `8af3fae` | upstream Sustainable Use License; retained as `skills/oh-my-openagent-LICENSE.md` |
 | `skills/visual-qa/` | `packages/shared-skills/skills/visual-qa/` | upstream Sustainable Use License, retained as `LICENSE.upstream.md` |
 
-The LSP file is a locally patched, self-contained ESM bundle, renamed `.mjs` so Node
-does not need the parent package manifest. It imports Node built-ins only and
-does not require the old monorepo, plugin, or node_modules. Historical source-path
-comments and protocol identifiers inside it are upstream provenance. The
+Nix builds the shared LSP executable from pinned upstream TypeScript and the
+local patch. Its byte-verified ESM bundle needs only Node built-ins at runtime. The
 [LSP snapshot record](lsp-tools-mcp/README.md) contains the source revision,
 open-document synchronization patch, reproducible build instructions, and
 qualification limits.
@@ -36,7 +34,7 @@ instead of requiring monorepo source, and its discovery paths match this
 configuration. The Git instructions use available native tools. The data
 scientist and remove-ai-slops skills are amended for devenv-first execution.
 
-The personal `visual-qa` workflow retains the bundled comparison tools and
+The personal `visual-qa` workflow runs its TypeScript comparison CLI directly with Node and
 uses `visual-reviewer` and `functional-reviewer` for the initial review, with
 at most two targeted re-review rounds. The work preset's lighter screenshot
 workflow lives in `../skills/ui-screenshot-review/`. The security review
@@ -49,5 +47,4 @@ the existing review-round budgets are retained.
 For updates, review the standalone upstream or a new utility snapshot, retain
 licenses, and update this provenance record. Do not reintroduce a plugin installer
 or a runtime fetch. Run `nix flake check --no-build`, build the Darwin system, and smoke-test MCP
-initialization, tool listing, and diagnostics before switching. Treat generated
-`cli.mjs` as a snapshot rather than hand-editing bundled code.
+initialization, tool listing, and diagnostics before switching.

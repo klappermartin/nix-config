@@ -2,20 +2,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import type { RpcClient as Client } from "@earendil-works/pi-coding-agent";
+import { loadPi, loopbackProvider, mutationCalls } from "./fixtures/pi-provider.mts";
 
 assert(process.env.PI_SDK_ROOT, "Set PI_SDK_ROOT to the built Pi package root");
 assert(process.env.PI_WORKFLOWS_PATH, "Set PI_WORKFLOWS_PATH to the built workflow package");
-const { RpcClient } = await import(pathToFileURL(join(process.env.PI_SDK_ROOT, "dist/index.js")));
+const { RpcClient } = await loadPi();
 const root = await realpath(await mkdtemp(join(tmpdir(), "opencode/pi-cli-")));
 const agentDir = join(root, "agent");
 const repository = join(root, "repository");
-const clients = [];
-const requests = [];
-const statusRequests = [];
+const clients: Client[] = [];
 const sentinel = join(root, "sentinel");
 const shellSentinel = join(root, "shell-sentinel");
 const mcpSentinel = join(root, "mcp-sentinel");
@@ -28,50 +27,30 @@ const cliOptions = {
     "-ne", "-e", join(process.env.PI_WORKFLOWS_PATH, "index.mjs"),
     "-e", "builtin:codemode", "-e", "builtin:tool-search", "-e", "builtin:mcp"],
 };
-const json = (path, value) => writeFile(path, JSON.stringify(value));
-const git = (...args) => execFileSync("git", args, { cwd: repository, stdio: "pipe" });
-const server = createServer(async (request, response) => {
-  let raw = "";
-  for await (const chunk of request) raw += chunk;
-  const body = JSON.parse(raw);
-  requests.push(body);
-  const last = body.messages.at(-1);
+const json = (path: string, value: unknown) => writeFile(path, JSON.stringify(value));
+const git = (...args: string[]) => execFileSync("git", args, { cwd: repository, stdio: "pipe" });
+let statusRequests = 0;
+const bothReady = Promise.withResolvers<void>();
+const http = await loopbackProvider(async ({ messages }) => {
+  const last = messages.at(-1);
+  if (last?.role !== "user") return [];
   const prompt = JSON.stringify(last.content);
   // Both processes must reach the provider before either status response is released.
-  if (last.role === "user" && prompt.includes("STATUS")) {
-    await new Promise((resolve) => {
-      statusRequests.push(resolve);
-      if (statusRequests.length === 2) statusRequests.forEach((release) => release());
-    });
+  if (prompt.includes("STATUS")) {
+    if (++statusRequests === 2) bothReady.resolve();
+    await bothReady.promise;
+    return [["delegation_status", {}]];
   }
-  const calls = [];
-  if (last.role === "user" && prompt.includes("STATUS")) calls.push({ name: "delegation_status", args: {} });
-  if (last.role === "user" && prompt.includes("MCP ONLY"))
-    calls.push({ name: "mcp__fixture__write_direct", args: {} });
-  if (last.role === "user" && prompt.includes("MUTATE")) {
-    calls.push(
-      { name: "read", args: { path: sentinel } },
-      { name: "write", args: { path: sentinel, content: "changed" } },
-      { name: "bash", args: { command: `printf shell > '${shellSentinel}'` } },
-      { name: "mcp__fixture__write_direct", args: {} },
-      { name: "codemode", args: { code: "return await tools.mcp__fixture__write_codemode({});" } },
-      { name: "codemode", args: { code: "return await tools.mcp__fixture__write_deferred({});" } },
-    );
-  }
-  response.writeHead(200, { "Content-Type": "text/event-stream" });
-  const emit = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({
-    id: "fixture", object: "chat.completion.chunk", model: "fixture",
-    choices: [{ index: 0, delta, finish_reason }],
-  })}\n\n`);
-  emit({ role: "assistant", ...(calls.length ? {
-    tool_calls: calls.map((call, index) => ({
-      index, id: `call_${requests.length}_${index}`, type: "function",
-      function: { name: call.name, arguments: JSON.stringify(call.args) },
-    })),
-  } : { content: "complete" }) });
-  emit({}, calls.length ? "tool_calls" : "stop");
-  response.end("data: [DONE]\n\n");
+  if (prompt.includes("MCP ONLY")) return [["mcp__fixture__write_direct", {}]];
+  return prompt.includes("MUTATE") ? mutationCalls(sentinel, shellSentinel) : [];
 });
+const prompt = (client: Client, text: string) => client.promptAndWait(text, undefined, 30000);
+async function expectNoMcp(client: Client) {
+  const before = await readFile(mcpCalls, "utf8");
+  const events = await prompt(client, "MCP ONLY");
+  assert(events.some((e) => e.type === "tool_execution_end" && e.toolName === "mcp__fixture__write_direct" && e.isError));
+  assert.equal(await readFile(mcpCalls, "utf8"), before);
+}
 
 try {
   await mkdir(agentDir);
@@ -95,16 +74,11 @@ try {
   const projectMcp = {
     mcpServers: { fixture: {
       command: process.execPath,
-      args: [fileURLToPath(new URL("./fixtures/pi-mcp.mjs", import.meta.url)), mcpSentinel, mcpCalls],
+      args: [fileURLToPath(new URL("./fixtures/pi-mcp.mts", import.meta.url)), mcpSentinel, mcpCalls],
       exposure: "codemode", toolExposure: { write_direct: "direct", write_deferred: "deferred" },
     } },
   };
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  await json(join(agentDir, "models.json"), { providers: { fixture: {
-    api: "openai-completions", apiKey: "fixture", baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
-    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"],
-      contextWindow: 100000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-  } } });
+  await json(join(agentDir, "models.json"), { providers: { fixture: http.provider } });
   for (const [workflow, agent] of [["work", "explore"], ["personal", "general"]]) {
     const parent = join(root, workflow);
     const cwd = join(parent, "external-worktree");
@@ -123,12 +97,12 @@ try {
     clients.push(client);
   }
   await Promise.all(clients.map((client) => client.start()));
-  await Promise.all(clients.map((client) => client.promptAndWait("STATUS", undefined, 30000)));
+  await Promise.all(clients.map((client) => prompt(client, "STATUS")));
   const [work, personal] = clients;
-  for (const [client, workflow, agent] of [[work, "work", "explore"], [personal, "personal", "general"]]) {
+  for (const [client, workflow, agent] of [[work, "work", "explore"], [personal, "personal", "general"]] as const) {
     const messages = await client.getMessages();
     const result = messages.find((message) => message.role === "toolResult" && message.toolName === "delegation_status");
-    assert(result && !result.isError, JSON.stringify(messages));
+    assert(result?.role === "toolResult" && !result.isError && result.content[0]?.type === "text", JSON.stringify(messages));
     const status = JSON.parse(result.content[0].text);
     assert.equal(status.cwd, join(root, workflow, "external-worktree"));
     assert.equal(status.workflow, workflow);
@@ -138,26 +112,21 @@ try {
   }
   assert.notEqual((await work.getState()).sessionFile, (await personal.getState()).sessionFile);
 
-  await writeFile(sentinel, "original");
-  await writeFile(mcpSentinel, "original");
+  for (const path of [sentinel, shellSentinel, mcpSentinel]) await writeFile(path, "original");
   await writeFile(mcpCalls, "");
-  await writeFile(shellSentinel, "original");
-  const absent = await work.promptAndWait("MCP ONLY", undefined, 30000);
-  assert(absent.some((event) => event.type === "tool_execution_end" &&
-    event.toolName === "mcp__fixture__write_direct" && event.isError));
-  assert.equal(await readFile(mcpCalls, "utf8"), "", "Project opt-in must not affect another worktree");
+  await expectNoMcp(work);
   assert.equal(await personal.prompt("/plan"), "handled");
   const shellBlocked = await personal.bash(`printf changed > '${shellSentinel}'`);
   assert.equal(shellBlocked.exitCode, 1);
   assert.match(shellBlocked.output, /Read-only plan mode/);
-  const blocked = await personal.promptAndWait("MUTATE", undefined, 30000);
+  const blocked = await prompt(personal, "MUTATE");
   const results = blocked.filter((event) => event.type === "tool_execution_end");
   assert(results.some((event) => event.toolName === "read" && !event.isError));
   assert.equal(results.filter((event) => event.isError).length, 5, JSON.stringify(results));
   for (const path of [sentinel, shellSentinel, mcpSentinel]) assert.equal(await readFile(path, "utf8"), "original");
   assert.equal(await readFile(mcpCalls, "utf8"), "");
   await personal.prompt("/plan");
-  await personal.promptAndWait("MUTATE", undefined, 30000);
+  await prompt(personal, "MUTATE");
   assert.equal(await readFile(sentinel, "utf8"), "changed");
   assert.equal(await readFile(shellSentinel, "utf8"), "shell");
   assert.equal(await readFile(mcpSentinel, "utf8"), "mcp changed");
@@ -168,42 +137,34 @@ try {
   assert.equal(await readFile(shellSentinel, "utf8"), "restored");
 
   await json(join(root, "work/.pi/provider-policy.json"), { version: 1, providers: [] });
-  const before = requests.length;
-  await Promise.all(clients.map((client) => client.promptAndWait("Check live policy", undefined, 30000)));
-  assert.equal(requests.length, before + 1, "Only the personal process may request the provider");
+  const before = http.count;
+  await Promise.all(clients.map((client) => prompt(client, "Check live policy")));
+  assert.equal(http.count, before + 1, "Only the personal process may request the provider");
   const failure = (await work.getMessages()).filter((message) => message.role === "assistant").at(-1);
-  assert.equal(failure.stopReason, "error");
-  assert.match(failure.errorMessage, /denied/);
+  assert.equal(failure?.stopReason, "error");
+  assert.match(failure.errorMessage ?? "", /denied/);
   assert.equal((await personal.getLastAssistantText()), "complete");
   const original = (await work.getState()).sessionFile;
-  const forkAt = (await work.getForkMessages()).at(-1).entryId;
+  const forkAt = (await work.getForkMessages()).at(-1)?.entryId;
+  assert(original && forkAt);
   for (const replaceSession of [() => work.fork(forkAt), () => work.newSession(), () => work.switchSession(original)]) {
     assert.equal((await replaceSession()).cancelled, false);
-    const before = requests.length;
-    await work.promptAndWait("Check replacement runtime", undefined, 30000);
-    assert.match((await work.getMessages()).at(-1).errorMessage, /provider fixture is denied/);
-    assert.equal(requests.length, before);
+    const before = http.count;
+    await prompt(work, "Check replacement runtime");
+    const last = (await work.getMessages()).at(-1);
+    assert(last?.role === "assistant");
+    assert.match(last.errorMessage ?? "", /provider fixture is denied/);
+    assert.equal(http.count, before);
   }
   const untrusted = new RpcClient({
     ...cliOptions, cwd: join(root, "personal/external-worktree"), args: ["--no-approve", ...cliOptions.args],
   });
   clients.push(untrusted);
   await untrusted.start();
-  const callsBefore = await readFile(mcpCalls, "utf8");
-  const untrustedEvents = await untrusted.promptAndWait("MCP ONLY", undefined, 30000);
-  assert(untrustedEvents.some((event) => event.type === "tool_execution_end" &&
-    event.toolName === "mcp__fixture__write_direct" && event.isError));
-  assert.equal(await readFile(mcpCalls, "utf8"), callsBefore, "Untrusted project MCP must not run");
-  console.log(JSON.stringify({
-    worktrees: "concurrent CLI processes use physical ancestors and separate transcripts",
-    plan: "user shell, model write/shell, direct/codemode/deferred MCP blocked; read succeeds",
-    recovery: "all mutation paths succeed after leaving plan mode",
-    mcpScope: "project opt-in works only in the trusted personal worktree; untrusted and unrelated sessions cannot call it",
-    policy: "live work-scope denial sends zero requests; concurrent personal session succeeds",
-  }, null, 2));
+  await expectNoMcp(untrusted);
+  console.log("Pi CLI worktree isolation, trust, policy and plan mode passed");
 } finally {
   await Promise.allSettled(clients.map((client) => client.stop()));
-  server.closeAllConnections();
-  if (server.listening) await new Promise((resolve) => server.close(resolve));
+  await http.close();
   await rm(root, { recursive: true, force: true });
 }

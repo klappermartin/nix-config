@@ -9,7 +9,7 @@ const roles = {
   general: { description: "implementation", system: "work", tools: ["write"], mcp: true, model: "native/default", steps: 9 },
   reviewer: { description: "review", system: "inspect", tools: ["read"], mcp: false, reviewer: true },
 };
-const layer = (agents, source = "fixture") => ({ source, value: { version: 1, agents } });
+const layer = (agents: unknown, source = "fixture") => ({ source, value: { version: 1, agents } });
 
 test("native defaults survive inheritance and fresh preferences clear both fields", () => {
   const inherited = resolveSelection(roles, [layer("inherit")]);
@@ -51,7 +51,7 @@ test("trusted canonical ancestors, external locations, edits and deletions stay 
   const work = join(root, "work/project");
   const external = join(root, "external-worktree");
   for (const dir of [agent, work, external, join(root, "work/.pi"), join(external, ".pi")]) mkdirSync(dir, { recursive: true });
-  const write = (file, value) => writeFileSync(file, JSON.stringify(value));
+  const write = (file: string, value: unknown) => writeFileSync(file, JSON.stringify(value));
   write(join(agent, "roles.json"), roles);
   write(join(root, "work/.pi/delegation.json"), { version: 1, workflow: "work", agents: { reviewer: { steps: 2 } } });
   write(join(external, ".pi/delegation.json"), { version: 1, workflow: "personal", agents: { general: {} } });
@@ -66,7 +66,7 @@ test("trusted canonical ancestors, external locations, edits and deletions stay 
   writeFileSync(declaration, "{");
   const invalid = loadSnapshot(work, agent, true);
   assert.deepEqual(invalid.agents, {});
-  assert.match(invalid.error, /invalid JSON/);
+  assert.match(invalid.error ?? "", /invalid JSON/);
   assert.equal(loadSnapshot(external, agent, true).workflow, "personal");
   rmSync(declaration);
   assert.equal(loadSnapshot(work, agent, true).workflow, null);

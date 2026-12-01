@@ -5,12 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+assert(process.env.PI_SDK_ROOT && process.env.PI_MERGE_FIRST && process.env.PI_MERGE_SECOND,
+  "Set PI_SDK_ROOT, PI_MERGE_FIRST and PI_MERGE_SECOND");
 const root = await mkdtemp(join(tmpdir(), "pi-settings-"));
 const agent = join(root, ".pi/agent");
 const file = join(agent, "settings.json");
-const sdk = await import(pathToFileURL(join(process.env.PI_SDK_ROOT, "dist/index.js")));
-const read = async () => JSON.parse(await readFile(file, "utf8"));
-async function activate(source) {
+const sdk: typeof import("@earendil-works/pi-coding-agent") =
+  await import(pathToFileURL(join(process.env.PI_SDK_ROOT, "dist/index.js")).href);
+type StoredSettings = ReturnType<typeof sdk.SettingsManager.prototype.getGlobalSettings>;
+const read = async (): Promise<StoredSettings> => JSON.parse(await readFile(file, "utf8"));
+async function activate(source: string) {
   const script = (await readFile(source, "utf8")).replaceAll("/home/pi-fixture", root);
   execFileSync("bash", ["-c", script], { env: process.env, stdio: "pipe" });
 }
@@ -39,7 +43,7 @@ try {
   settings = await read();
   assert.equal(settings.defaultProvider, "managed");
   assert.equal(settings.defaultModel, "pi-model");
-  assert.equal(settings.packages.length, 3);
+  assert.equal(settings.packages?.length, 3);
   await activate(process.env.PI_MERGE_SECOND);
   settings = await read();
   assert.equal(settings.defaultProvider, "managed", "Removing a declaration preserves stored values");

@@ -6,12 +6,12 @@
 | --- | --- |
 | Home Manager config, skills, prompts | `nix build --no-link .#checks.aarch64-darwin.pi-settings .#checks.aarch64-darwin.pi-resources`. Exercises mutable settings/SDK writes and native resource discovery. |
 | Workflow extension | `nix build --no-link .#pi-workflows` typechecks, runs resolver/policy unit tests and bundles against the locked Pi. |
-| Pi upgrade or request guard | `node tests/pi-compatibility.mjs`: allowed requests reach a loopback provider; denied requests stop before auth, including reload, resume and compaction. |
-| Worker, role or preset change | `node tests/pi-workflows.mjs`: actual generated reviewers, writable control, background continuation, revocation, turn limits and cancellation. |
-| CLI loading, trust or planning | `node tests/pi-cli.mjs`: separate CLI processes, external worktrees, project MCP trust, plan-mode restrictions and recovery. |
-| Shared LSP bridge | `node tests/pi-lsp.mjs`: real TypeScript diagnostic, navigation, correction and config reload. Requires `typescript-language-server` on PATH. |
+| Pi upgrade or request guard | `node tests/pi-compatibility.mts`: allowed requests reach a loopback provider; denied requests stop before auth, including reload, resume and compaction. |
+| Worker, role or preset change | `node tests/pi-workflows.mts`: shipped work/personal presets, generated reviewers, writable control, continuation, revocation, turn limits and cancellation. |
+| CLI loading, trust or planning | `node tests/pi-cli.mts`: separate CLI processes, external worktrees, project MCP trust, plan-mode restrictions and recovery. |
+| Shared LSP bridge | `PI_LSP_BUNDLE=$(nix build --no-link --print-out-paths .#lsp-tools-bundle) node tests/pi-lsp.mts`: real TypeScript diagnostic, navigation, correction and config reload. Requires `typescript-language-server` on PATH. |
 
-For the Node fixtures, run from the repository root with Nix-built artifacts.
+For the TypeScript fixtures, run Node 22.23.5 or later from the repository root with Nix-built artifacts.
 The tests use disposable state and loopback sockets outside the Nix sandbox:
 
 ```sh
@@ -42,7 +42,7 @@ locally installed models only, set the variables above and run:
 export PI_MODELS_PATH="$(nix eval --raw --no-write-lock-file \
   '.#darwinConfigurations.mb-pro-m5.config.home-manager.users."martin.klapper"' \
   --apply 'h: "${h.home.file."${h.programs.pi-coding-agent.configDir}/models.json".source}"')"
-node tests/pi-models.mjs
+node tests/pi-models.mts
 ```
 
 This is an opt-in model compatibility check with its own scratch allowlist,

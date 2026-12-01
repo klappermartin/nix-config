@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { assertProviderAllowed } from "../src/provider-policy.ts";
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pi-policy-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agent = join(root, "agent");
   const work = join(root, "work");
   const personal = join(root, "personal");
   for (const path of [agent, work, personal]) mkdirSync(path);
-  const write = (path, data) => writeFileSync(path, JSON.stringify(data));
+  const write = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data));
   return { root, agent, work, personal, write };
 }
 

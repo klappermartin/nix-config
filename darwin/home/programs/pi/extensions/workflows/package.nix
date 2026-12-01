@@ -35,7 +35,7 @@ stdenvNoCC.mkDerivation {
     ln -s ${sdk}/node_modules/@types/node node_modules/@types/node
     tsc --noEmit --strict --skipLibCheck --allowImportingTsExtensions \
       --module nodenext --moduleResolution nodenext --target es2022 \
-      src/index.ts src/worker.ts
+      src/index.ts src/worker.ts tests/*.test.mts
     esbuild src/index.ts src/worker.ts src/provider-policy-extension.ts \
       --bundle --platform=node --format=esm --packages=external \
       --outdir=dist --out-extension:.js=.mjs
@@ -44,7 +44,7 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    node --experimental-strip-types --test tests/*.test.mjs
+    node --experimental-strip-types --test tests/*.test.mts
     runHook postCheck
   '';
   installPhase = ''

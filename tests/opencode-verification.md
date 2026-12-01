@@ -34,7 +34,7 @@ Generate three revisions of the same synthetic UI in a scratch directory:
 
 ```sh
 PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs \
-  node tests/opencode-ui-capture.mjs /absolute/scratch/evidence
+  node tests/opencode-ui-capture.mts /absolute/scratch/evidence
 ```
 
 In separate fresh scratch projects, select the work or personal preset and copy

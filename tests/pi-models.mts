@@ -7,34 +7,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-assert(process.env.PI_SDK_ROOT && process.env.PI_MODELS_PATH && process.env.PI_WORKFLOWS_PATH,
+const { PI_SDK_ROOT, PI_MODELS_PATH, PI_WORKFLOWS_PATH } = process.env;
+assert(PI_SDK_ROOT && PI_MODELS_PATH && PI_WORKFLOWS_PATH,
   "Set PI_SDK_ROOT, PI_MODELS_PATH and PI_WORKFLOWS_PATH");
 const root = await realpath(await mkdtemp(join(tmpdir(), "opencode/pi-models-")));
 const agentDir = join(root, "agent");
 await mkdir(agentDir);
 process.env.PI_CODING_AGENT_DIR = agentDir;
-const sdk = await import(pathToFileURL(join(process.env.PI_SDK_ROOT, "dist/index.js")));
-const config = JSON.parse(await readFile(process.env.PI_MODELS_PATH, "utf8"));
+const sdk: typeof import("@earendil-works/pi-coding-agent") =
+  await import(pathToFileURL(join(PI_SDK_ROOT, "dist/index.js")).href);
+const config: { providers: { ollama: { baseUrl: string } } } = JSON.parse(await readFile(PI_MODELS_PATH, "utf8"));
 assert.equal(config.providers.ollama.baseUrl, "http://localhost:11434/v1", "This fixture only calls local Ollama");
 await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { ollama: config.providers.ollama } }));
 await writeFile(join(agentDir, "provider-policy.json"), JSON.stringify({ version: 1, providers: ["ollama"] }));
 await writeFile(join(agentDir, "roles.json"), "{}");
-let session;
-const failures = [];
-async function checkChild(id, file) {
+let session: import("@earendil-works/pi-coding-agent").AgentSession | undefined;
+const failures: string[] = [];
+type WorkerResult =
+  | { type: "done"; error?: string; limited: boolean; text: string; sessionFile: string }
+  | { type: "error"; error: string };
+async function checkChild(id: string, file: string, worker: string) {
   const marker = randomUUID();
   await writeFile(file, `The verification token is ${marker}.\n`);
-  const child = fork(join(process.env.PI_WORKFLOWS_PATH, "worker.mjs"), [], {
+  const child = fork(worker, [], {
     cwd: root, execArgv: [], stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
-  let result;
+  let result: WorkerResult | undefined;
   let stderr = "";
+  assert(child.stdout && child.stderr);
   child.stdout.resume();
   child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-4000); });
   const timer = setTimeout(() => child.kill("SIGKILL"), 180000);
   try {
-    const closed = new Promise((resolve, reject) => {
-      child.on("message", (message) => {
+    const closed = new Promise<void>((resolve, reject) => {
+      child.on("message", (message: WorkerResult | { type: "ready" | "finishing" }) => {
         if (message.type === "done" || message.type === "error") result = message;
       });
       child.once("error", reject);
@@ -51,10 +57,10 @@ async function checkChild(id, file) {
         tools: ["read"], mcp: false, reviewer: true, steps: 3, model: "session", source: "fixture" },
     });
     await closed;
-    assert.equal(result?.type, "done", JSON.stringify(result));
+    assert(result?.type === "done", JSON.stringify(result));
     assert(!result.error && !result.limited, JSON.stringify(result));
-    const entries = (await readFile(result.sessionFile, "utf8")).split("\n").filter(Boolean).map(JSON.parse);
-    assert(entries.some((entry) => entry.message?.role === "toolResult" && entry.message.toolName === "read" &&
+    const entries = sdk.parseSessionEntries(await readFile(result.sessionFile, "utf8"));
+    assert(entries.some((entry) => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "read" &&
       !entry.message.isError && JSON.stringify(entry.message.content).includes(marker)));
     assert(result.text.includes(marker), `${id}: child did not report its unseen token`);
   } finally {
@@ -79,10 +85,10 @@ try {
     const resourceLoader = new sdk.DefaultResourceLoader({
       cwd: root, agentDir, settingsManager, noExtensions: true, noSkills: true,
       noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      additionalExtensionPaths: [join(process.env.PI_WORKFLOWS_PATH, "index.mjs")],
+      additionalExtensionPaths: [join(PI_WORKFLOWS_PATH, "index.mjs")],
       extensionFactories: [(pi) => {
         pi.on("before_provider_request", (event) => {
-          const payload = event.payload;
+          const payload = event.payload as { tools?: { function?: { name: string } }[]; reasoning_effort?: string };
           console.log(JSON.stringify({ model: id, requestTools: payload.tools?.map((tool) => tool.function?.name),
             reasoning_effort: payload.reasoning_effort }));
         });
@@ -95,21 +101,22 @@ try {
       tools: ["read"], sessionManager: sdk.SessionManager.inMemory(root),
     }));
     await session.bindExtensions({});
-    const timer = setTimeout(() => { void session.abort(); }, 180000);
+    const timer = setTimeout(() => { void session?.abort(); }, 180000);
     const start = Date.now();
     try {
       await session.prompt(`Use the read tool to read ${file}. Reply with only the verification token from that file.`);
-      const results = session.messages.filter((message) => message.role === "toolResult" && message.toolName === "read");
-      assert(results.some((message) => !message.isError && JSON.stringify(message.content).includes(marker)),
+      assert(session.messages.some((message) => message.role === "toolResult" && message.toolName === "read" &&
+        !message.isError && JSON.stringify(message.content).includes(marker)),
         `${id}: no successful evidence read; ${session.getLastAssistantText()}`);
       assert(session.getLastAssistantText()?.includes(marker), `${id}: final answer did not use the read result`);
-      await checkChild(id, file);
+      await checkChild(id, file, join(PI_WORKFLOWS_PATH, "worker.mjs"));
       console.log(JSON.stringify({ model: id, toolUse: "read succeeded", answer: "matches unseen file token",
         child: "packaged read-only worker also read and reported a fresh unseen token",
         seconds: (Date.now() - start) / 1000 }));
     } catch (error) {
-      failures.push(`${id}: ${error.message}`);
-      console.error(JSON.stringify({ model: id, error: error.message }));
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${id}: ${message}`);
+      console.error(JSON.stringify({ model: id, error: message }));
     } finally {
       clearTimeout(timer);
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });

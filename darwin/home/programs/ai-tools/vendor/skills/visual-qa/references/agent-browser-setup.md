@@ -37,7 +37,7 @@ agent-browser screenshot actual.png      # add --full for full-page, --screensho
 Then feed the PNG into the diff exactly as in Step 2:
 
 ```
-node "$SKILL_DIR/scripts/visual-qa.mjs" image-diff <reference.png> actual.png
+node "$SKILL_DIR/scripts/cli.ts" image-diff <reference.png> actual.png
 ```
 
 Match the viewport numbers to whatever the reference/mock was captured at; mismatched

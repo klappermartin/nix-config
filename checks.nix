@@ -62,7 +62,7 @@
         );
       }
       ''
-        node ${./tests/pi-resources.mjs}
+        node ${./tests/pi-resources.mts}
         touch "$out"
       '';
 

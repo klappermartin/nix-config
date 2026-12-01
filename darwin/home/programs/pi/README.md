@@ -1,6 +1,6 @@
 # Pi workstation setup
 
-Pi **1.6.0** is configured through the pinned native Home Manager module.
+Pi **1.6.1** is configured through the locked native Home Manager module.
 The candidate includes a request-policy runtime patch and a Nix-built workflow
 extension. **Rollout is pending**: see [verification](../../../../tests/pi-verification.md).
 Both clients remain installed during coexistence.
@@ -230,7 +230,7 @@ it does not convert OpenCode databases or session formats.
 ## Build, adoption and recovery
 
 The extension is original repository code. Its dependencies come from the
-fixed-hash Pi 1.6.0 closure; it runs no startup npm installation. Runtime/package
+fixed-hash Pi 1.6.1 closure; it runs no startup npm installation. Runtime/package
 checks intentionally require revalidation before a Pi version change.
 
 ```sh

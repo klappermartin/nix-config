@@ -10,6 +10,31 @@ Known-good activated system:
 This records recovery information, not a guarantee that garbage collection will
 retain the generation indefinitely.
 
+## 27.05 input update — 2026-12-01
+
+The request-policy guard was revalidated against Pi **1.6.1** using:
+
+- Runtime: `/nix/store/jdv5mv33djyr12xrh4wqavfzz38d32nj-pi-coding-agent-workflows-1.6.1`
+- Workflows: `/nix/store/sawnsjk9nizn7962ylqfhyhsnga1kva5-pi-workstation-workflows-1.0.0`
+- The generated five-reviewer role catalog, selected through `PI_ROLES_PATH`.
+
+The patch now includes surrounding upstream context and applies with
+`--fuzz=0`, so an upstream change cannot silently discard its context.
+The version guard and compatibility fixture now require 1.6.1.
+
+All four isolated runtime suites passed:
+
+- `pi-compatibility.mjs`: the extension hook still catches a thrown denial and
+  sends a request; the native guard sends zero denied requests, including after
+  policy changes before compaction/resume and in concurrent session scopes.
+- `pi-workflows.mjs`: all five reviewers, positive mutation controls,
+  continuation, cancellation, model/provider selection, reload and planning;
+  90 loopback provider requests.
+- `pi-cli.mjs`: external-worktree isolation, live provider denial, planning
+  restrictions/recovery and project MCP trust boundaries.
+- `pi-lsp.mjs`: real TypeScript diagnostics, definition navigation, correction
+  freshness and configuration reload.
+
 ## Parity matrix
 
 | Capability | Implementation owner | Verification / current state |

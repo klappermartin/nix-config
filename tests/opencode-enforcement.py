@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime permission checks against OpenCode 2.3.x; no real provider credentials.
+"""Runtime permission checks against OpenCode 2.4.x; no real provider credentials.
 
 Requires opencode, nix-instantiate, git, and Python 3. Run from any directory.
 Artifacts are retained only with --keep. All OpenCode invocations use a private
@@ -123,7 +123,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         version = command(oc, "--version").stdout.strip()
-        assert version.startswith("opencode v2.3."), version
+        assert version.startswith("opencode v2.4."), version
         print(version, flush=True)
         evaluated = command(nix, "--eval", "--strict", "--json",
                             str(root / "darwin/home/programs/opencode/agents/reviewers.nix"))
@@ -219,7 +219,7 @@ def main():
                 reports = [
                     m.get("content", "") for r in requests for m in r["body"]["messages"]
                     if m["role"] == "user" and isinstance(m.get("content"), str)
-                    and f'<subagent sessionID="{child}" state="error"' in m["content"]
+                    and f'<background-result kind="subagent" sessionID="{child}" state="error"' in m["content"]
                 ]
                 assert any("Model unavailable: fixture-denied/sample" in r for r in reports), reports
                 # Every request must belong to the coordinator, including its

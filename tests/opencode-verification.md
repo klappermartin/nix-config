@@ -1,7 +1,7 @@
 # OpenCode preset verification
 
 Run deterministic runtime checks separately from the sandboxed Nix configuration
-check. With delegation installed, use the packaged `2.3.0-delegation.1` runtime
+check. With delegation installed, use the packaged `2.4.1-delegation.1` runtime
 and plugin (commands below), Python 3, Git, Nix and (for the shell test) jq:
 
 ```sh
@@ -23,6 +23,41 @@ The service test starts one isolated shared background service, exercises
 concurrent location-specific sessions and hot reload, and stops that service
 in `finally`. No live provider calls or changes to the user's service are needed.
 The checks are intentionally outside the Nix sandbox.
+
+## 27.05 input update — 2026-12-01
+
+Revalidated with OpenCode **2.4.1-delegation.1**:
+
+- Runtime: `/nix/store/q1n72ab28ac6gp1fshy6a2s2l719liml-opencode-2.4.1-delegation.1`
+- Adapter: `/nix/store/zig6dngjal2wncki2zd7yzh59n0vrq3h-opencode-directory-delegation-1.0.0`
+
+The original minimal-context patch was misapplied by Nix's fuzzy patching after
+upstream lines moved, causing syntax errors during the executable build. The
+patch now carries surrounding 2.4.1 source context, and the override applies it
+with `--fuzz=0`. Its configuration-reader and plugin-identity behavior is retained.
+The version guard now requires 2.4.1.
+
+All five isolated runtime suites passed:
+
+- `opencode-delegation-probe.py`: ordered native configuration, preference
+  transforms, continuation checks, reload and service cleanup.
+- `opencode-delegation.py`: replacement/inheritance, denied providers,
+  unavailable models, canonical plugin aliases, external worktrees, standalone
+  loading and primary-only instructions.
+- `opencode-enforcement.py`: positive mutation controls; all five reviewers
+  deny edit/shell/MCP/recursive delegation; denied providers receive no requests.
+  The fixture now recognizes 2.4.1's `<background-result kind="subagent">`
+  failure notification.
+- `opencode-service.py`: concurrent locations, session moves, retained context,
+  hot reload and isolated-service cleanup.
+- `opencode-presets.sh`: work/personal provider and skill policies, reviewer
+  definitions, model overrides and linked-worktree selection.
+
+Retained probe, acceptance and enforcement artifacts are under
+`$TMPDIR/opencode/opencode/` in `delegation-nzxtp3qt`,
+`delegation-runtime-0g5tgbcy`, and `enforcement-c6au741j`.
+These checks use loopback providers; the rendered/model-dependent evidence below
+records the earlier runtime.
 
 ## Rendered UI workflow smoke test
 

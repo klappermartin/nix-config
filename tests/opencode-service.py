@@ -96,7 +96,7 @@ class Fixture:
 
     def prepare(self):
         version = self.run("--version").stdout.strip()
-        assert version.startswith("opencode v2.3."), version
+        assert version.startswith("opencode v2.4."), version
         print(version, flush=True)
         nix = shutil.which("nix-instantiate")
         assert nix, "nix-instantiate is required"

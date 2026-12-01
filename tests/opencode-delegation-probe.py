@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """T0 native delegation compatibility probe, using only a loopback provider.
 
-Requires OpenCode 2.3.x. No adapter is installed by this test. --keep retains
+Requires OpenCode 2.4.x. No adapter is installed by this test. --keep retains
 the isolated source API, plugin lifecycle, session and provider evidence.
 Exits nonzero when the required native plugin config reader is missing.
 """
@@ -64,7 +64,7 @@ class Provider(BaseHTTPRequestHandler):
 class Probe(service.Fixture):
     def prepare(self, provider):
         self.version = self.run("--version").stdout.strip()
-        assert self.version.startswith("opencode v2.3."), self.version
+        assert self.version.startswith("opencode v2.4."), self.version
         print(self.version, flush=True)
         self.audit = self.root / "plugin.jsonl"
         self.plugin = self.root / "probe"

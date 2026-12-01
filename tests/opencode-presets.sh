@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runtime check; requires OpenCode 2.3.x, jq, git and nix-instantiate.
+# Runtime check; requires OpenCode 2.4.x, jq, git and nix-instantiate.
 set -euo pipefail
 umask 077
 src=$(cd "${1:-$(dirname "$0")/..}/darwin/home/programs/opencode" && pwd -P)
@@ -24,7 +24,7 @@ clean() {
 }
 run() { clean "$oc" --standalone "$@"; }
 version=$(clean "$oc" --version)
-[[ $version == "opencode v2.3."* ]] || { echo "Expected 2.3.x, got $version" >&2; exit 1; }
+[[ $version == "opencode v2.4."* ]] || { echo "Expected 2.4.x, got $version" >&2; exit 1; }
 
 clean "$(command -v nix-instantiate)" --eval --strict --json "$src/agents/reviewers.nix" |
   jq --arg plugin "$plugin" '{agents:., plugins:[$plugin], providers:(["fixture-work","fixture-local","fixture-other"] |

@@ -122,7 +122,7 @@ transport an options object.
 
 ### Native runtime compatibility
 
-The packaged executable is `2.3.0-delegation.1`: nixpkgs OpenCode 2.3.0 with a
+The packaged executable is `2.4.1-delegation.1`: nixpkgs OpenCode 2.4.1 with a
 small native backport in `plugins/delegation/native-config-reader.patch`.
 It exposes the runtime's own `ctx.config.get()` in both Effect and Promise
 plugins and canonicalizes local plugin identities while retaining their

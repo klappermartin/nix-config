@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 const binary = await realpath(execFileSync("which", ["pi"], { encoding: "utf8" }).trim());
 const sdkRoot = process.env.PI_SDK_ROOT ?? join(dirname(dirname(binary)), "lib/node_modules/pi-monorepo");
 const metadata = JSON.parse(await readFile(join(sdkRoot, "package.json"), "utf8"));
-assert.equal(metadata.version, "1.6.0", "Revalidate the migration spike for a different Pi version");
+assert.equal(metadata.version, "1.6.1", "Revalidate the migration spike for a different Pi version");
 const sdk = await import(pathToFileURL(join(sdkRoot, "dist/index.js")).href);
 const scratchRoot = join(tmpdir(), "opencode");
 await mkdir(scratchRoot, { recursive: true });

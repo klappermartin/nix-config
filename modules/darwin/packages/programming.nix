@@ -1,13 +1,7 @@
 {
   pkgs,
-  inputs,
   ...
 }:
-let
-  pkgsGoose = import inputs.nixpkgs-goose {
-    system = pkgs.stdenv.hostPlatform.system;
-  };
-in
 {
   home.packages = with pkgs; [
     ast-grep
@@ -22,7 +16,7 @@ in
     docker-credential-helpers
     fx
     google-cloud-sdk
-    pkgsGoose.goose-cli
+    goose-cli
     nixd
     nixfmt
     nodejs_22

@@ -101,7 +101,7 @@ separate platform/OS composition, not an M-series chip-name conditional.
 - `darwin/home/desktop.nix` - Host-overridable desktop settings
 - `darwin/home/sketchybar/` - Status bar Lua configuration
 - `darwin/home/programs/opencode/` - OpenCode packages and global configuration
-- `darwin/home/programs/pi/` - Pi runtime guard, native Home Manager configuration and scoped workflows
+- `darwin/home/programs/pi/` - Stock Pi, native Home Manager configuration and workflow/provider-policy extension
 - `darwin/home/programs/ai-tools/` - Shared Codegraph, Firefox MCP and patched LSP wrappers
 
 Each host selects optional system modules in `default.nix` and user modules in

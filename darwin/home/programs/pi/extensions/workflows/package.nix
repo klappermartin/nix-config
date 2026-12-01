@@ -4,23 +4,21 @@
   nodejs_22,
   esbuild,
   typescript,
-  callPackage,
+  pi-coding-agent,
 }:
 let
-  runtime = callPackage ../../runtime/package.nix { };
+  runtime = pi-coding-agent;
   sdk = "${runtime}/lib/node_modules/pi-monorepo";
 in
 stdenvNoCC.mkDerivation {
   pname = "pi-workstation-workflows";
   version = "1.0.0";
   src = lib.fileset.toSource {
-    root = ../..;
+    root = ./.;
     fileset = lib.fileset.unions [
       ./src
       ./tests
       ./package.json
-      ../../runtime/provider-policy.ts
-      ../../runtime/policy.test.mjs
     ];
   };
   nativeBuildInputs = [
@@ -37,8 +35,8 @@ stdenvNoCC.mkDerivation {
     ln -s ${sdk}/node_modules/@types/node node_modules/@types/node
     tsc --noEmit --strict --skipLibCheck --allowImportingTsExtensions \
       --module nodenext --moduleResolution nodenext --target es2022 \
-      extensions/workflows/src/index.ts extensions/workflows/src/worker.ts
-    esbuild extensions/workflows/src/index.ts extensions/workflows/src/worker.ts \
+      src/index.ts src/worker.ts
+    esbuild src/index.ts src/worker.ts src/provider-policy-extension.ts \
       --bundle --platform=node --format=esm --packages=external \
       --outdir=dist --out-extension:.js=.mjs
     runHook postBuild
@@ -46,15 +44,14 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    node --experimental-strip-types --test \
-      runtime/policy.test.mjs extensions/workflows/tests/config.test.mjs
+    node --experimental-strip-types --test tests/*.test.mjs
     runHook postCheck
   '';
   installPhase = ''
     runHook preInstall
     mkdir -p "$out"
     cp dist/*.mjs "$out/"
-    cp extensions/workflows/package.json "$out/"
+    cp package.json "$out/"
     cp -r node_modules "$out/"
     runHook postInstall
   '';

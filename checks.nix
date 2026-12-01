@@ -39,12 +39,11 @@
       skills = pkgs.lib.mapAttrs' (
         path: file: pkgs.lib.nameValuePair (pkgs.lib.removePrefix prefix path) "${file.source}"
       ) (pkgs.lib.filterAttrs (path: _: pkgs.lib.hasPrefix prefix path) home.home.file);
-      runtime = pkgs.callPackage ./darwin/home/programs/pi/runtime/package.nix { };
     in
     pkgs.runCommand "pi-resource-discovery-test"
       {
         nativeBuildInputs = [ pkgs.nodejs_22 ];
-        PI_SDK_ROOT = "${runtime}/lib/node_modules/pi-monorepo";
+        PI_SDK_ROOT = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo";
         PI_RESOURCE_MAP = pkgs.writeText "pi-resources.json" (
           builtins.toJSON {
             inherit skills;

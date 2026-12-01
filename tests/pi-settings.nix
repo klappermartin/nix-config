@@ -34,7 +34,6 @@ let
       errorEcho() { echo "$*" >&2; }
       ${activation.piCodingAgentMutableSettings.data}
     '';
-  runtime = pkgs.callPackage ../darwin/home/programs/pi/runtime/package.nix { };
 in
 assert !(make { } ? piCodingAgentMutableSettings);
 pkgs.runCommand "pi-native-settings-test"
@@ -43,7 +42,7 @@ pkgs.runCommand "pi-native-settings-test"
       pkgs.nodejs_22
       pkgs.bash
     ];
-    PI_SDK_ROOT = "${runtime}/lib/node_modules/pi-monorepo";
+    PI_SDK_ROOT = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo";
     PI_MERGE_FIRST = script first;
     PI_MERGE_SECOND = script second;
   }

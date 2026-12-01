@@ -1,9 +1,8 @@
 /**
- * Version-pinned migration spike. Uses Pi's installed SDK and loopback HTTP;
+ * Stock Pi and the packaged extension against loopback HTTP;
  * never reads the user's credentials, settings, sessions, or project resources.
  *
- * node tests/pi-compatibility.mjs
- * PI_SDK_ROOT=/path/to/pi/package node tests/pi-compatibility.mjs
+ * Set PI_WORKFLOWS_PATH and optionally PI_SDK_ROOT (see pi-verification.md).
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -13,17 +12,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const binary = await realpath(execFileSync("which", ["pi"], { encoding: "utf8" }).trim());
-const sdkRoot = process.env.PI_SDK_ROOT ?? join(dirname(dirname(binary)), "lib/node_modules/pi-monorepo");
+const sdkRoot = process.env.PI_SDK_ROOT ?? join(dirname(dirname(
+  await realpath(execFileSync("which", ["pi"], { encoding: "utf8" }).trim()),
+)), "lib/node_modules/pi-monorepo");
 const metadata = JSON.parse(await readFile(join(sdkRoot, "package.json"), "utf8"));
-assert.equal(metadata.version, "1.6.1", "Revalidate the migration spike for a different Pi version");
+assert(process.env.PI_WORKFLOWS_PATH, "Set PI_WORKFLOWS_PATH to the built workflow package");
+const { providerPolicyExtension } = await import(pathToFileURL(join(process.env.PI_WORKFLOWS_PATH, "provider-policy-extension.mjs")));
 const sdk = await import(pathToFileURL(join(sdkRoot, "dist/index.js")).href);
 const scratchRoot = join(tmpdir(), "opencode");
 await mkdir(scratchRoot, { recursive: true });
 const scratch = await mkdtemp(join(scratchRoot, "pi-compatibility-"));
 const results = [];
 
-async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools = [], policy, lifecycle } = {}) {
+async function scenario(name, { guard = true, hook, tools = [], excludeTools = [], forcedTools = [], policy, lifecycle } = {}) {
   const cwd = join(scratch, name);
   const agentDir = join(cwd, "agent");
   await mkdir(agentDir, { recursive: true });
@@ -59,14 +60,14 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
     response.end("data: [DONE]\n\n");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const modelRuntime = await sdk.ModelRuntime.create({
+  const runtimeOptions = {
     authPath: join(agentDir, "auth.json"),
     modelsPath: null,
     modelsStorePath: join(agentDir, "models-store.json"),
     refreshOnCreate: false,
     allowModelNetwork: false,
-  });
-  modelRuntime.registerProvider("fixture", {
+  };
+  const provider = {
     api: "openai-completions",
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
     apiKey: "not-a-secret",
@@ -75,7 +76,13 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
       contextWindow: 100000, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     }],
-  });
+  };
+  async function freshRuntime() {
+    const runtime = await sdk.ModelRuntime.create(runtimeOptions);
+    runtime.registerProvider("fixture", provider);
+    return runtime;
+  }
+  const modelRuntime = await freshRuntime();
   const settingsManager = sdk.SettingsManager.inMemory({
     compaction: { enabled: false, keepRecentTokens: 1, reserveTokens: 1024 }, retry: { enabled: false },
   });
@@ -83,7 +90,7 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
     cwd, agentDir, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true,
     noThemes: true, noContextFiles: true,
-    extensionFactories: [(pi) => {
+    extensionFactories: [...(guard ? [providerPolicyExtension(agentDir)] : []), (pi) => {
       if (hook) pi.on("before_provider_request", () => {
         hookCalls.push(hook);
         if (hook === "throw") throw new Error("Provider denied by fixture");
@@ -115,7 +122,56 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
     }));
     await session.bindExtensions({ onError: (error) => errors.push(String(error)) });
     await session.prompt("Run the fixture.");
-    if (lifecycle) {
+    if (lifecycle === "runtime-boundary") {
+      const getAuth = modelRuntime.getAuth.bind(modelRuntime);
+      let authCalls = 0;
+      modelRuntime.getAuth = (...args) => { authCalls++; return getAuth(...args); };
+      const model = modelRuntime.getModel("fixture", "fixture");
+      const context = { messages: [{ role: "user", content: "fixture", timestamp: Date.now() }] };
+      assert.equal((await modelRuntime.completeSimple(model, context)).stopReason, "stop");
+      assert(authCalls > 0, "positive control must resolve request auth");
+      const before = requests.length;
+      authCalls = 0;
+      await writeFile(join(agentDir, "provider-policy.json"), JSON.stringify({ version: 1, providers: ["router"] }));
+      // Re-registration can discard a per-provider wrapper, but not a runtime guard.
+      modelRuntime.registerNativeProvider(modelRuntime.getProvider("fixture"));
+      assert.match((await modelRuntime.completeSimple(model, context)).errorMessage, /provider fixture is denied/);
+      modelRuntime.registerProvider("fixture", provider);
+      modelRuntime.registerProvider("late", { ...provider, api: "openai-responses" });
+      modelRuntime.registerVirtualModel({ provider: "router", id: "auto", name: "Auto", route: () => ({ model }) });
+      await modelRuntime.refresh({ allowNetwork: false });
+      const routed = modelRuntime.getModel("router", "auto");
+      const handle = { id: "fixture" };
+      for (const [result, id] of [
+        [await modelRuntime.completeSimple(routed, context), "fixture"],
+        [await modelRuntime.complete(modelRuntime.getModel("late", "fixture"), context), "late"],
+        [await modelRuntime.fetchDeferred(model, handle), "fixture"],
+        [await modelRuntime.generateImages({ ...model, type: "image" }, {}), "fixture"],
+        [await modelRuntime.classify({ ...model, type: "classifier" }, {}), "fixture"],
+      ]) {
+        assert.equal(result.stopReason, "error");
+        assert.match(result.errorMessage, new RegExp(`provider ${id} is denied`));
+      }
+      await assert.rejects(modelRuntime.cancelDeferred(model, handle), /provider fixture is denied/);
+      assert.equal(authCalls, 0, "denied operations must stop before request auth");
+      assert.equal(requests.length, before, "denied operations must not contact a provider");
+    } else if (lifecycle === "reload-denied") {
+      const before = requests.length;
+      assert.equal(before, 1);
+      await writeFile(join(agentDir, "provider-policy.json"), JSON.stringify({ version: 1, providers: [] }));
+      // Check the interval after the old runner shut down and before the new
+      // runner can bind anything. Policy must follow the runtime across reload.
+      let checked = false;
+      await session.reload({ beforeSessionStart: async () => {
+        const result = await modelRuntime.completeSimple(modelRuntime.getModel("fixture", "fixture"), { messages: [] });
+        assert.match(result.errorMessage, /provider fixture is denied/);
+        checked = true;
+      } });
+      assert(checked);
+      await session.prompt("Still denied after reload.");
+      assert.match(session.messages.at(-1).errorMessage, /provider fixture is denied/);
+      assert.equal(requests.length, before);
+    } else if (lifecycle) {
       await session.prompt("A second turn provides material to compact. ".repeat(200));
       const before = requests.length;
       if (lifecycle === "compaction-control") {
@@ -129,7 +185,7 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
           const file = session.sessionFile;
           session.dispose();
           ({ session } = await sdk.createAgentSession({
-            cwd, agentDir, modelRuntime, settingsManager, resourceLoader, tools,
+            cwd, agentDir, modelRuntime: await freshRuntime(), settingsManager, resourceLoader, tools,
             sessionManager: sdk.SessionManager.open(file),
           }));
           await session.bindExtensions({});
@@ -157,7 +213,7 @@ async function scenario(name, { hook, tools = [], excludeTools = [], forcedTools
 }
 
 try {
-  const control = await scenario("provider-control");
+  const control = await scenario("stock-without-extension", { guard: false, policy: { version: 1, providers: [] } });
   assert.equal(control.requests, 1);
   const throwing = await scenario("throwing-provider-hook", { hook: "throw" });
   assert.equal(throwing.hookCalls, 1);
@@ -177,20 +233,14 @@ try {
   assert.equal(reviewer.sentinel, "original");
   assert(reviewer.toolResults.some((result) => result.tool === "read" && !result.isError));
   assert(reviewer.toolResults.some((result) => result.tool === "mcp__fixture__write" && result.isError));
-  if (typeof sdk.ModelRuntime.prototype.setWorkstationContext === "function") {
-    const denied = await scenario("native-denied-provider", { policy: { version: 1, providers: [] } });
-    assert.equal(denied.requests, 0);
-    const allowed = await scenario("native-allowed-provider", { policy: { version: 1, providers: ["fixture"] } });
-    assert.equal(allowed.requests, 1);
-    for (const lifecycle of ["compaction-control", "compaction-denied", "resume-denied"]) {
-      await scenario(lifecycle, { lifecycle });
-    }
-    const [personal, work] = await Promise.all([
-      scenario("concurrent-personal", { policy: { version: 1, providers: ["fixture"] } }),
-      scenario("concurrent-work", { policy: { version: 1, providers: [] } }),
-    ]);
-    assert.equal(personal.requests, 1);
-    assert.equal(work.requests, 0);
+  const [personal, work] = await Promise.all([
+    scenario("concurrent-personal", { policy: { version: 1, providers: ["fixture"] } }),
+    scenario("concurrent-work", { policy: { version: 1, providers: [] } }),
+  ]);
+  assert.equal(personal.requests, 1);
+  assert.equal(work.requests, 0);
+  for (const lifecycle of ["runtime-boundary", "reload-denied", "compaction-control", "compaction-denied", "resume-denied"]) {
+    await scenario(lifecycle, { lifecycle });
   }
   console.log(JSON.stringify({ version: metadata.version, results }, null, 2));
 } finally {

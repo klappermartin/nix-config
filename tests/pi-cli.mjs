@@ -1,7 +1,7 @@
 /** Separate Pi CLI processes in external Git worktrees; real plan-mode tool dispatch. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ const shellSentinel = join(root, "shell-sentinel");
 const mcpSentinel = join(root, "mcp-sentinel");
 const mcpCalls = join(root, "mcp-calls");
 const cliOptions = {
-  cliPath: join(process.env.PI_SDK_ROOT, "dist/cli.js"),
+  cliPath: join(process.env.PI_SDK_ROOT, "dist/bundle/cli.js"),
   provider: "fixture", model: "fixture",
   env: { PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" },
   args: ["--no-skills", "--no-context-files", "--no-prompt-templates", "--no-themes",
@@ -84,8 +84,12 @@ try {
   await json(join(agentDir, "roles.json"), Object.fromEntries(["general", "explore"].map((name) => [name, {
     description: name, system: name, tools: ["read"], mcp: false,
   }])));
+  const workflows = join(agentDir, "local-packages/workflows");
+  await mkdir(join(agentDir, "local-packages"));
+  await symlink(process.env.PI_WORKFLOWS_PATH, workflows);
   await json(join(agentDir, "settings.json"), {
     defaultProvider: "fixture", defaultModel: "fixture",
+    packages: [workflows],
     retry: { enabled: false }, compaction: { enabled: false },
   });
   const projectMcp = {
@@ -112,7 +116,9 @@ try {
       await json(join(cwd, ".pi/mcp.json"), projectMcp);
     }
     const client = new RpcClient({
-      ...cliOptions, cwd, args: ["--approve", ...cliOptions.args],
+      ...cliOptions, cwd, args: workflow === "work"
+        ? ["--approve"] // Home Manager's settings.packages, with normal discovery.
+        : ["--approve", ...cliOptions.args],
     });
     clients.push(client);
   }
@@ -126,6 +132,8 @@ try {
     const status = JSON.parse(result.content[0].text);
     assert.equal(status.cwd, join(root, workflow, "external-worktree"));
     assert.equal(status.workflow, workflow);
+    assert.equal(status.policyGuard.active, true);
+    assert.equal(status.policyGuard.cwd, status.cwd);
     assert.deepEqual(Object.keys(status.agents), [agent]);
   }
   assert.notEqual((await work.getState()).sessionFile, (await personal.getState()).sessionFile);
@@ -167,6 +175,15 @@ try {
   assert.equal(failure.stopReason, "error");
   assert.match(failure.errorMessage, /denied/);
   assert.equal((await personal.getLastAssistantText()), "complete");
+  const original = (await work.getState()).sessionFile;
+  const forkAt = (await work.getForkMessages()).at(-1).entryId;
+  for (const replaceSession of [() => work.fork(forkAt), () => work.newSession(), () => work.switchSession(original)]) {
+    assert.equal((await replaceSession()).cancelled, false);
+    const before = requests.length;
+    await work.promptAndWait("Check replacement runtime", undefined, 30000);
+    assert.match((await work.getMessages()).at(-1).errorMessage, /provider fixture is denied/);
+    assert.equal(requests.length, before);
+  }
   const untrusted = new RpcClient({
     ...cliOptions, cwd: join(root, "personal/external-worktree"), args: ["--no-approve", ...cliOptions.args],
   });

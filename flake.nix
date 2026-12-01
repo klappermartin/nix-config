@@ -61,9 +61,7 @@
     {
       formatter.aarch64-darwin = pkgs.nixfmt-tree;
       packages.aarch64-darwin.darwin-rebuild = darwin.packages.aarch64-darwin.darwin-rebuild;
-      packages.aarch64-darwin.pi-runtime =
-        pkgs.callPackage ./darwin/home/programs/pi/runtime/package.nix
-          { };
+      packages.aarch64-darwin.pi-runtime = pkgs.pi-coding-agent;
       packages.aarch64-darwin.pi-workflows =
         pkgs.callPackage ./darwin/home/programs/pi/extensions/workflows/package.nix
           { };

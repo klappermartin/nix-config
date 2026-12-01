@@ -10,7 +10,33 @@ Known-good activated system:
 This records recovery information, not a guarantee that garbage collection will
 retain the generation indefinitely.
 
-## 27.05 input update — 2026-12-01
+## Stock Pi policy extension — 2026-12-01
+
+The candidate uses **stock nixpkgs Pi 1.6.1**. On the same binary the loopback
+fixture sent one request with a restrictive policy but no extension, and zero
+forbidden requests with the extension active. Denied direct runtime operations
+did not enter request authentication. Tests are mandatory (no patched-method skip).
+
+- `pi-compatibility.mjs`: concurrent isolated sessions; allowed and denied
+  compaction; resume with a fresh runtime; denial during and after extension
+  reload; provider re-registration, a new
+  provider with a different API, virtual routing, deferred fetch/cancel, image
+  and classifier calls.
+- `pi-cli.mjs`: actual bundled CLI, normal `settings.packages` and explicit `-e`
+  loading, active guard status, live policy edits, replacement runtimes after
+  fork/new/resume, and the worktree/MCP/plan-mode checks.
+- `pi-workflows.mjs`: all five reviewers; revoking a child's provider while its
+  first request was in flight and a follow-up was queued prevented **all later
+  requests** from that child. The full suite made 96 loopback requests.
+- `pi-lsp.mjs`: real TypeScript diagnostics, navigation and config reload.
+- `nix flake check` and both full Darwin host builds passed. Neither host was
+  activated in this verification.
+
+Use the [live fixture commands](#live-loopback-fixtures) below when updating Pi.
+The following native-patch records describe earlier builds, not the current
+enforcement mechanism.
+
+## 27.05 input update — 2026-12-01 (previous native guard)
 
 The request-policy guard was revalidated against Pi **1.6.1** using:
 
@@ -42,7 +68,7 @@ All four isolated runtime suites passed:
 | Writable settings and static resources | Native Home Manager Pi module | PASS: actual generated merger, SDK writes, repeat activation, removal, arrays/package identity |
 | Shared and company MCP inventory | Nix module + native Pi MCP | Both hosts build; connection results below |
 | Patched LSP | Shared executable wrapper | PASS: native Pi MCP/codemode, real TS diagnostics/navigation and refresh |
-| Provider denial, including compaction/resume | Version-pinned Pi request guard | PASS: zero forbidden requests; positive compaction control succeeds |
+| Provider denial, including compaction/resume | Workflows extension on stock Pi | PASS when active: zero forbidden requests; positive compaction control succeeds |
 | Skills and handoff | Shared assets + Pi prompts | PASS: twelve unique skills, prompt and bundled assets load; `$@` supported by pinned Pi |
 | Directory role selection/inheritance | Workflow extension | PASS: resolver tests, canonical ancestry/trust, errors, edits/deletion; live recovery after reload |
 | Reviewer tool restrictions | Child registry + MCP exclusions | PASS: all five Nix roles; native write/shell and actual MCP controls |
@@ -56,8 +82,8 @@ All four isolated runtime suites passed:
 
 ## Compatibility spike
 
-Run `node tests/pi-compatibility.mjs` against the installed Pi 1.6.0 SDK.
-`PI_SDK_ROOT` can select a built candidate package root.
+The original spike ran against Pi 1.6.0. The current fixture uses
+`PI_WORKFLOWS_PATH` and `PI_SDK_ROOT` (commands below).
 The fixture creates disposable agent/project directories, a loopback provider
 and synthetic registered tools. It uses no real credentials or model calls.
 

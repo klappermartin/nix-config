@@ -68,7 +68,7 @@ const server = createServer(async (request, response) => {
   const isChild = body.messages.some((message) => message.role === "system" && JSON.stringify(message.content).includes("ROLE:"));
   requests.push({ mode, child: isChild, body });
   if (mode === "cancel" && isChild) { childStarted?.(); return; }
-  if (mode === "active-followup" && isChild && !held) {
+  if ((mode === "active-followup" || mode === "revoke-child") && isChild && !held) {
     held = true;
     childStarted?.();
     await new Promise((resolve) => { releaseChild = resolve; });
@@ -154,6 +154,7 @@ try {
   });
   async function runChild(nextMode, declaration = { version: 1 }) {
     mode = nextMode;
+    held = false;
     await writeFile(sentinel, "original");
     await writeFile(mcpSentinel, "original");
     await writeFile(mcpCalls, "");
@@ -172,13 +173,16 @@ try {
         await Promise.race([started, done]);
         await session.prompt("CANCEL the running child");
       }
-      if (mode === "active-followup") {
+      if (mode === "active-followup" || mode === "revoke-child") {
         const launch = session.messages.filter((message) => message.role === "toolResult" && message.toolName === "subagent").at(-1);
         resume = JSON.parse(launch.content[0].text).sessionID;
         await Promise.race([started, done]);
         await session.prompt("COORDINATE active follow-up");
         const queued = session.messages.filter((message) => message.role === "toolResult" && message.toolName === "subagent").at(-1);
         assert.equal(JSON.parse(queued.content[0].text).state, "queued");
+        if (mode === "revoke-child") {
+          await writeFile(join(agentDir, "provider-policy.json"), JSON.stringify({ version: 1, providers: ["fixture"] }));
+        }
         releaseChild();
         resume = undefined;
       }
@@ -229,7 +233,11 @@ try {
   requestedModel = "blocked/fixture";
   const blockedSeed = await runChild("blocked-seed");
   assert.equal(blockedSeed.state, "done");
-  await writeFile(join(agentDir, "provider-policy.json"), JSON.stringify({ version: 1, providers: ["fixture"] }));
+  const revoked = await runChild("revoke-child");
+  assert.equal(revoked.state, "failed", JSON.stringify(revoked));
+  assert.match(revoked.result.error, /provider blocked is denied/);
+  assert.equal(requests.filter((r) => r.mode === "revoke-child" && r.child).length, 1,
+    "Only the already in-flight child request may reach the provider");
   async function expectBlocked(name) {
     mode = name;
     const before = requests.filter((request) => request.child).length;

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { assertProviderAllowed } from "../../../runtime/provider-policy.ts";
+import { assertProviderAllowed } from "./provider-policy.ts";
+import { registerProviderPolicy } from "./provider-policy-extension.ts";
 import { excludedSkill, loadSnapshot, modelParts, type Snapshot } from "./config.ts";
 import type { Start } from "./worker.ts";
 import { modelCompatibility } from "./model-compatibility.ts";
@@ -23,8 +24,9 @@ const text = (value: unknown) => ({ content: [{ type: "text" as const, text: typ
 const identifier = /^[a-f0-9-]{36}$/;
 
 export default function workflows(pi: ExtensionAPI) {
-	modelCompatibility(pi);
 	const agentDir = getAgentDir();
+	const policyGuard = registerProviderPolicy(pi, agentDir);
+	modelCompatibility(pi);
 	const running = new Map<string, { process: ChildProcess; child: Child; accepting: boolean }>();
 	let plan = false;
 	let closing = false;
@@ -50,7 +52,7 @@ export default function workflows(pi: ExtensionAPI) {
 			if (ctx.model) assertProviderAllowed(ctx.cwd, agentDir, ctx.model.provider);
 		} catch (error) { providerError = String(error); }
 		return {
-			...snapshot(ctx), cwd: ctx.cwd, plan, providerError,
+			...snapshot(ctx), cwd: ctx.cwd, plan, providerError, policyGuard: policyGuard(ctx),
 			running: [...running.values()].map(({ child }) => ({ id: child.id, agent: child.agent, state: child.state })),
 		};
 	};

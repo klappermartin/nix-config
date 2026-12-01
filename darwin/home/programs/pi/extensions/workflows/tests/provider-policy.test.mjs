@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertProviderAllowed } from "./provider-policy.ts";
+import { assertProviderAllowed } from "../src/provider-policy.ts";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "pi-policy-"));

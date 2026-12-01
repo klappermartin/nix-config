@@ -1,8 +1,8 @@
 # Pi workstation setup
 
-Pi **1.6.1** is configured through the locked native Home Manager module.
-The candidate includes a request-policy runtime patch and a Nix-built workflow
-extension. **Rollout is pending**: see [verification](../../../../tests/pi-verification.md).
+Home Manager installs stock nixpkgs Pi (verified with **1.6.1**) and a Nix-built
+workflow extension that enforces directory provider policy. **Rollout is pending**:
+see [verification](../../../../tests/pi-verification.md).
 Both clients remain installed during coexistence.
 
 ## Ownership
@@ -89,12 +89,26 @@ Use Pi `/login` and `/model` for remote providers.
 
 ## Custom provider policy
 
-This is repository-specific runtime configuration, **not native Pi settings**.
-The patch checks provider eligibility immediately before request authentication,
-including child requests, compaction and resumed sessions. Pi's
-`before_provider_request` extension hook cannot deny requests: it catches errors
-and continues. The user approved the version-pinned native guard after that
-behavior was reproduced.
+**The policy applies while the extension's guard is active.** Stock Pi does not
+interpret these files. The workflow entry installs an instance-local guard at
+`session_start`; each managed child installs it before creating its session.
+The guard checks the resolved provider ID before that model request begins
+authentication, including compaction and resumed requests. It survives reload
+on the same runtime. Pi's `before_provider_request` event is too late for this:
+a handler that throws does not veto the HTTP request.
+
+Use `/delegation-status` to inspect `policyGuard.active`, the bound `cwd` and
+`agentDir`, and any installation error. `providerError` separately reports a
+policy denial or invalid policy for the selected model. If the workflow package
+is missing or disabled (`-ne` without explicit `-e`), or installation fails,
+**do not assume requests are protected**. An installation error is reported to
+stderr and to Pi's extension-error handler; the ordinary CLI can continue.
+
+For a policy-only CLI session, explicitly load `-e /path/to/workflows/provider-policy-extension.mjs`.
+SDK clients with a custom agent directory can import the named factory
+`providerPolicyExtension(agentDir)` from that entry, include it in their resource
+loader's `extensionFactories`, and `await session.bindExtensions({})` before
+making requests. Use the same `agentDir` for the factory, loader and session.
 
 Policies are intersected:
 
@@ -125,8 +139,9 @@ fail closed until its actual approved IDs/scopes are supplied.
 
 Use [`schemas/provider-policy-v1.json`](schemas/provider-policy-v1.json) as an
 editor schema association; policy documents intentionally accept only their
-listed fields. This is provider-ID enforcement inside the packaged Pi runtime,
-not an OS sandbox for arbitrary shell programs or third-party extensions.
+listed fields. This checks provider IDs, not endpoint hostnames: account for
+alternative IDs that point at the same service. It is not an OS sandbox for
+arbitrary shell programs or third-party extensions.
 One model runtime is bound to one canonical working directory: start a new
 session/runtime for a different location.
 
@@ -230,8 +245,11 @@ it does not convert OpenCode databases or session formats.
 ## Build, adoption and recovery
 
 The extension is original repository code. Its dependencies come from the
-fixed-hash Pi 1.6.1 closure; it runs no startup npm installation. Runtime/package
-checks intentionally require revalidation before a Pi version change.
+locked stock Pi closure; it runs no startup npm installation. When updating Pi,
+run the loopback and packaged CLI checks in the verification record. Only
+`extensions/workflows/src/provider-policy-runtime.ts` depends on the private
+`ModelRegistry.runtime` / `ModelRuntime.prepareRequest` seam. Revisit that adapter
+if a check fails or Pi adds a supported pre-authentication request hook.
 
 ```sh
 nix flake check --no-build --no-write-lock-file

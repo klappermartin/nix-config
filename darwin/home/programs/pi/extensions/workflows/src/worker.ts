@@ -5,6 +5,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { modelParts, type Selection } from "./config.ts";
 import { modelCompatibility } from "./model-compatibility.ts";
+import { installProviderPolicyGuard } from "./provider-policy-runtime.ts";
+import { providerPolicyExtension } from "./provider-policy-extension.ts";
 
 export type Start = {
 	type: "start";
@@ -41,7 +43,7 @@ async function run(input: Start) {
 		allowModelNetwork: false,
 	});
 	if (stopping) return;
-	if (!("setWorkstationContext" in modelRuntime)) throw new Error("The pinned Pi request-policy runtime is required");
+	installProviderPolicyGuard(modelRuntime, input);
 	const reference = modelParts(input.model);
 	const model = modelRuntime.getModel(reference.provider, reference.id);
 	if (!model) throw new Error(`Model unavailable: ${input.model}`);
@@ -51,6 +53,7 @@ async function run(input: Start) {
 		noContextFiles: input.role.reviewer === true,
 		systemPrompt: `${input.role.system}\nDo not delegate. Report evidence and limitations to your coordinator.`,
 		extensionFactories: [
+			providerPolicyExtension(input.agentDir),
 			modelCompatibility,
 			...(input.role.mcp ? [createCodemodeExtension(), createToolSearchExtension(), createMcpExtension()] : []),
 			(pi) => {

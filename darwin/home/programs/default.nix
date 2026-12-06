@@ -8,6 +8,7 @@
   imports = [
     ./ghostty.nix
     ./kitty.nix
+    ./neovim.nix
     ./opencode
     ./pi
     inputs.oss-ref.homeManagerModules.default
@@ -145,15 +146,6 @@
         # Avoid recursively walking large repositories just to list a directory.
         total-size = false;
       };
-    };
-
-    neovim = {
-      enable = true;
-      vimAlias = true;
-
-      # explicit due to default change after current stateVersion
-      withPython3 = false;
-      withRuby = false;
     };
 
     oss-references = {

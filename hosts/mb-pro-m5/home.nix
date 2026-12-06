@@ -1,4 +1,7 @@
+{ config, ... }:
 {
+  workstation.checkoutDirectory = "${config.home.homeDirectory}/code/klappermartin/nix-config";
+
   imports = [
     ../../modules/darwin/home.nix
     ../../modules/darwin/home/company-opencode.nix

@@ -87,6 +87,20 @@ Keep `system.stateVersion` and `home.stateVersion` as compatibility settings;
 they do not select package releases. A future Intel or NixOS machine needs a
 separate platform/OS composition, not an M-series chip-name conditional.
 
+### Neovim (LazyVim)
+
+Home Manager installs `nvim` (also available as `vim`) and links `~/.config/nvim`
+to `darwin/home/programs/nvim/` in your writable checkout. This is the stock
+[LazyVim starter](https://github.com/LazyVim/starter/tree/803bc181d7c0d6d5eeba9274d9be49b287294d99),
+with Tokyo Night as the default theme. The checkout path defaults to `~/nix`;
+the M5 profile uses `~/code/klappermartin/nix-config`. If your checkout is
+elsewhere, set `workstation.checkoutDirectory` in the host's Home Manager profile.
+
+After activation, run `nvim` with network access for the first plugin install.
+Use `:Lazy update` for plugin updates and commit `darwin/home/programs/nvim/lazy-lock.json`
+to share the versions between machines. Use `:Lazy restore` to apply the
+committed versions; no Nix rebuild is needed for either command.
+
 ## Configuration Structure
 
 - `flake.nix` - Main entry point and input definitions

@@ -24,6 +24,28 @@
     rainfrog
     ripgrep
     shellcheck
-    zed-editor
   ];
+
+  programs.zed-editor = {
+    enable = true;
+    userKeymaps = [
+      {
+        context = "Workspace";
+        use_key_equivalents = true;
+        bindings =
+          let
+            temporary = action: [
+              "zed::${action}UiFontSize"
+              { persist = false; }
+            ];
+          in
+          {
+            "ctrl-cmd-=" = temporary "Increase";
+            "ctrl-cmd-+" = temporary "Increase";
+            "ctrl-cmd--" = temporary "Decrease";
+            "ctrl-cmd-0" = temporary "Reset";
+          };
+      }
+    ];
+  };
 }

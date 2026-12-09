@@ -101,6 +101,16 @@ Use `:Lazy update` for plugin updates and commit `darwin/home/programs/nvim/lazy
 to share the versions between machines. Use `:Lazy restore` to apply the
 committed versions; no Nix rebuild is needed for either command.
 
+### Font size on an external monitor
+
+| What changes | Larger | Smaller | Reset |
+| --- | --- | --- | --- |
+| Zed interface (tabs, project panel) | `Ctrl+Cmd+=` | `Ctrl+Cmd+-` | `Ctrl+Cmd+0` |
+| Zed buffer | `Cmd+=` | `Cmd+-` | `Cmd+0` |
+| Vim/Neovim in Ghostty or Kitty (text, menus and status line together) | `Cmd+=` | `Cmd+-` | `Cmd+0` |
+
+Zed's UI shortcuts last for the session; reset returns to your configured UI font size.
+
 ## Configuration Structure
 
 - `flake.nix` - Main entry point and input definitions

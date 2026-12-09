@@ -11,7 +11,9 @@
     gdu
     handy
     hyperfine
+    monitorcontrol
     obsidian
+    presenterm
     raycast
   ];
 }

@@ -149,6 +149,10 @@ nix flake check --no-build --no-write-lock-file
 nix build --no-link --no-write-lock-file .#darwinConfigurations.mb-pro.system
 ```
 
+After changing Mermaid CLI or its browser, run `bash tests/mermaid-render.sh`
+with the candidate `mmdc` on `PATH` (or pass its absolute path). This renders an
+SVG with an empty browser cache.
+
 For a source-only, offline evaluation (requires cached input sources):
 
 ```sh

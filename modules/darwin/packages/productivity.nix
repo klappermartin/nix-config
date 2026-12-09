@@ -11,6 +11,7 @@
     gdu
     handy
     hyperfine
+    (mermaid-cli.override { chromium = config.programs.chromium.package; })
     monitorcontrol
     obsidian
     presenterm

@@ -22,11 +22,11 @@
       bind -n M-Left send-keys M-b
       bind -n M-Right send-keys M-f
 
-      # Resize tmux panes with Alt + vim motions
-      bind -n M-h resize-pane -L 5
-      bind -n M-j resize-pane -D 5
-      bind -n M-k resize-pane -U 5
-      bind -n M-l resize-pane -R 5
+      # Navigate tmux panes with prefix + vim motions
+      bind h select-pane -L
+      bind j select-pane -D
+      bind k select-pane -U
+      bind l select-pane -R
 
       # bind pane-sync to ctrl + b + g
       bind C-g set-window-option synchronize-panes
@@ -48,7 +48,6 @@
           set -g @tokyo-night-tmux_window_id_style none
         '';
       }
-      tmuxPlugins.vim-tmux-navigator
       tmuxPlugins.yank
     ];
     shell = "${pkgs.zsh}/bin/zsh";

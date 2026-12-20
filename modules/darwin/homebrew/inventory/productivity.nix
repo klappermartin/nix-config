@@ -1,7 +1,7 @@
 {
   homebrew.casks = [
     {
-      name = "balenaetcher";
+      name = "etcher";
       greedy = true;
     }
     {

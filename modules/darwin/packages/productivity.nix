@@ -9,7 +9,7 @@
       appDataDir = "${config.home.homeDirectory}/Library/Application Support/org.nixos.firefox";
     })
     gdu
-    handy
+    # handy
     hyperfine
     (mermaid-cli.override { chromium = config.programs.chromium.package; })
     monitorcontrol

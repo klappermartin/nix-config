@@ -61,6 +61,8 @@
       nix-direnv.enable = true;
     };
 
+    fastfetch.enable = true;
+
     fzf = {
       enable = true;
       enableZshIntegration = true;
@@ -147,6 +149,8 @@
         total-size = false;
       };
     };
+
+    nix-search-tv.enable = true;
 
     oss-references = {
       enable = true;

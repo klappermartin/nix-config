@@ -38,7 +38,7 @@
           "browser.download.viewableInternally.typeWasRegistered.webp" = true;
           "browser.download.viewableInternally.typeWasRegistered.xml" = true;
 
-          "browser.link.open_newwindow" = true;
+          "browser.link.open_newwindow" = 3; # Open links in a new tab.
 
           "browser.search.region" = "CH";
           "browser.search.widget.inNavBar" = true;
